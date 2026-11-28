@@ -1,0 +1,416 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Trix Arena design tokens
+   Palette rules (PLAN.md §3.1): ~60% dark neutrals, ~30% bone/paper, red is the
+   primary accent (~7%), blue the secondary (~3%). Never put cyan text next to red text.
+   Tailwind's default palette is removed on purpose so only brand colours exist.
+   ========================================================================== */
+@theme {
+  --color-*: initial;
+
+  /* dark neutrals: charcoal, brushed-metal feel */
+  --color-ink-0: #0b0b0d;
+  --color-ink: #111113;
+  --color-ink-2: #18181b;
+  --color-ink-3: #232328;
+  --color-steel: #3a3a42; /* lines and dividers only, never text */
+  --color-mute: #9a9aa3; /* secondary text on ink: 6.8:1 */
+  --color-bone: #ece8e1; /* primary text on ink: 15.4:1 */
+  --color-white: #ffffff; /* only for text on the red CTA: 4.65:1 */
+
+  /* target paper */
+  --color-paper: #efe9dc;
+  --color-paper-2: #e4dccb;
+  --color-paper-ink: #1a1a1c; /* 14.4:1 */
+  --color-paper-mute: #5c5a55; /* 5.7:1 */
+
+  /* accents */
+  --color-red: #fb4a40; /* brand red: bullseye, urgency, Player Red. Text on ink 5.5:1 */
+  --color-red-cta: #dc3128; /* Book button background */
+  --color-red-deep: #b42318; /* red text on paper: 5.4:1 */
+  --color-blue: #24c5f9; /* brand blue: Player Blue, focus, info. Text on ink 9.4:1 */
+  --color-blue-deep: #0a6a93; /* blue text on paper: 5.0:1 */
+  --color-lilac: #c4a7c8; /* gradient midpoint, logo only */
+
+  /* type scale (fluid) */
+  /* capped at its 1440px size: the content column stops growing there */
+  --text-hero: clamp(3.75rem, 11vw, 9.875rem);
+  --text-hero--line-height: 0.82;
+  --text-hero--letter-spacing: -0.01em;
+  --text-display: clamp(2.75rem, 6.4vw, 6.5rem);
+  --text-display--line-height: 0.88;
+  --text-title: clamp(2rem, 3.6vw, 3.5rem);
+  --text-title--line-height: 0.95;
+  --text-lead: clamp(1.125rem, 1.4vw, 1.375rem);
+  --text-lead--line-height: 1.5;
+
+  /* motion: precise and snappy, never bouncy */
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.1, 1);
+  --ease-draw: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --radius-tag: 2px;
+}
+
+@theme inline {
+  --font-display: var(--font-big-shoulders), "Arial Narrow", sans-serif;
+  --font-stencil: var(--font-big-shoulders-stencil), var(--font-big-shoulders), sans-serif;
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+@layer base {
+  html {
+    background: var(--color-ink);
+    color: var(--color-bone);
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "ss01";
+  }
+
+  ::selection {
+    background: var(--color-red-cta);
+    color: var(--color-white);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-blue);
+    outline-offset: 3px;
+  }
+
+  .paper :focus-visible {
+    outline-color: var(--color-blue-deep);
+  }
+}
+
+/* ==========================================================================
+   Film grain: one fixed layer over everything. Static on purpose (animated grain
+   costs battery on phones for very little gain).
+   ========================================================================== */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0.07;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+/* ==========================================================================
+   Target-paper sections: cream stock with fibres and a faint print grain.
+   ========================================================================== */
+@utility paper {
+  background-color: var(--color-paper);
+  color: var(--color-paper-ink);
+  color-scheme: light;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.012 0.32' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.3  0 0 0 0 0.22  0 0 0 0.22 -0.06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3  0 0 0 0 0.26  0 0 0 0 0.2  0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+/* Brushed-metal sheen for raised dark surfaces (cards, plates). Very subtle. */
+@utility metal {
+  background-color: var(--color-ink-2);
+  background-image:
+    linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent 40%),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px);
+}
+
+/* Tabular, slightly tracked mono for data: prices, pellets, lanes, scores. */
+@utility data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* Small tracked uppercase eyebrow / label */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* ==========================================================================
+   Shell
+   ========================================================================== */
+html {
+  scroll-padding-top: 80px; /* anchors land below the fixed bar */
+}
+
+/* custom crosshair cursor (mouse only, set by <Cursor/>). The native cursor is only
+   hidden while the crosshair can actually be drawn: modal dialogs live in the top layer,
+   above the crosshair, so with one open the whole page falls back to native cursors. */
+html.has-cursor:not(:has(dialog[open])),
+html.has-cursor:not(:has(dialog[open])) * {
+  cursor: none !important;
+}
+html.has-cursor :is(input, textarea, select, [contenteditable="true"]) {
+  cursor: auto !important;
+}
+html:has(dialog[open]) .cursor-layer {
+  display: none;
+}
+dialog :is(a[href], button:not(:disabled), summary, label:has(input:not(:disabled)), [role="button"]) {
+  cursor: pointer;
+}
+
+/* intro: hidden for returning visitors / reduced motion; failsafe if JS never runs */
+html[data-pl="done"] .preloader {
+  display: none;
+}
+.preloader {
+  animation: pl-failsafe 0.4s ease 5s forwards;
+}
+@keyframes pl-failsafe {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* ==========================================================================
+   Hero
+   ========================================================================== */
+/* Entrance-animated bits start hidden until <HeroMotion/> takes over. Reduced motion and
+   no-JS see them immediately; a failsafe shows them if JS never runs. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.hero-shown) :is([data-hero-in], [data-hero-line], [data-hero="card"]) {
+    opacity: 0;
+    animation: hero-failsafe 0.01s linear 6s forwards;
+  }
+}
+@keyframes hero-failsafe {
+  to {
+    opacity: 1;
+  }
+}
+/* "YOUR GAME." must stay on one line: size it from its column (the copy column is a
+   size container), with ~8% to spare for wider font rendering (Firefox, Safari).
+   Phones keep the viewport-based size. */
+.hero-title {
+  font-size: clamp(3.75rem, min(21cqi, 11vw), 9.875rem);
+}
+
+.fog {
+  animation: fog-drift 26s ease-in-out infinite alternate;
+  will-change: transform;
+}
+.fog-b {
+  animation-duration: 34s;
+  animation-direction: alternate-reverse;
+}
+@keyframes fog-drift {
+  from {
+    transform: translate3d(-6%, 0, 0);
+  }
+  to {
+    transform: translate3d(8%, -5%, 0);
+  }
+}
+
+/* target game */
+.hole-punch {
+  transform-origin: center;
+  animation: hole-punch 0.35s var(--ease-snap) both;
+}
+@keyframes hole-punch {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.score-pop {
+  animation: score-pop 1.2s var(--ease-snap) forwards;
+}
+@keyframes score-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    transform: translate(-50%, -120%) scale(1.06);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -260%) scale(1);
+    opacity: 0;
+  }
+}
+.stamp {
+  animation: stamp 0.5s var(--ease-snap) both;
+}
+@keyframes stamp {
+  0% {
+    transform: rotate(-14deg) scale(2.4);
+    opacity: 0;
+  }
+  60% {
+    transform: rotate(-9deg) scale(0.94);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(-9deg) scale(1);
+    opacity: 1;
+  }
+}
+.rise {
+  animation: rise 0.45s var(--ease-snap) both;
+}
+@keyframes rise {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* ==========================================================================
+   Sections
+   ========================================================================== */
+/* range-tape marquee: content is rendered twice, the track slides by half */
+.marquee {
+  animation: marquee var(--marquee-speed, 48s) linear infinite;
+  will-change: transform;
+}
+.marquee-reverse {
+  animation-direction: reverse;
+}
+.group:hover .marquee {
+  animation-play-state: paused;
+}
+@keyframes marquee {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* odometer price: each digit is a 0–9 column; armed = parked on 0 until it rolls */
+.odo-col {
+  transition: transform 1.4s var(--ease-snap);
+}
+[data-odo="armed"] .odo-col {
+  transform: translateY(0) !important;
+  transition: none;
+}
+
+/* blueprint grid behind the arsenal art */
+@utility blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgb(36 197 249 / 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(36 197 249 / 0.09) 1px, transparent 1px),
+    linear-gradient(to right, rgb(36 197 249 / 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(36 197 249 / 0.04) 1px, transparent 1px);
+  background-size:
+    96px 96px,
+    96px 96px,
+    24px 24px,
+    24px 24px;
+}
+
+/* ticket edge: thin dashed tear line */
+@utility perforation {
+  background-image: linear-gradient(to right, var(--color-steel) 50%, transparent 50%);
+  background-size: 12px 1px;
+  background-repeat: repeat-x;
+  background-position: center;
+}
+
+/* How it works: commands light up as they cross the middle of the screen */
+[data-step] .step-word {
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgb(236 232 225 / 0.28);
+  transition:
+    color 0.5s var(--ease-snap),
+    -webkit-text-stroke-color 0.5s var(--ease-snap);
+}
+[data-step][data-active] .step-word {
+  color: var(--color-bone);
+  -webkit-text-stroke-color: transparent;
+}
+[data-step="fire"][data-active] .step-word {
+  color: var(--color-red);
+}
+[data-step][data-active] .step-dot {
+  border-color: var(--color-red);
+  background: var(--color-red);
+}
+
+/* paper sheet edge: a row of punched perforations */
+.perf-edge {
+  background-image: radial-gradient(circle at 50% 0, var(--color-ink) 0 5px, transparent 5.5px);
+  background-size: 18px 12px;
+  background-repeat: repeat-x;
+}
+
+/* FAQ answers ease in when opened */
+.faq[open] .faq-a {
+  animation: rise 0.45s var(--ease-snap) both;
+}
+
+/* booking drawer: sheet from the bottom on phones, panel from the right on wider screens */
+.booking-dialog[open] .booking-panel {
+  animation: sheet-up 0.5s var(--ease-snap) both;
+}
+@media (min-width: 640px) {
+  .booking-dialog[open] .booking-panel {
+    animation-name: panel-in;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes panel-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+/* While Razorpay Checkout is open the drawer steps down to a non-modal dialog (see
+   BookingFlow): keep it pinned to the viewport and don't replay the slide-in. */
+.booking-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.booking-dialog[data-lifted] .booking-panel {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

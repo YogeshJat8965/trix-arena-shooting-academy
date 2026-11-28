@@ -1,0 +1,21 @@
+[
+  { "key": "hero-lane", "pexelsId": 5202378, "role": "Hero backdrop, final CTA", "alt": "A shooter in red ear protection aiming down an indoor range at a paper target", "focus": "62% 50%" },
+  { "key": "lane-pistol", "pexelsId": 6091850, "role": "Final CTA / gallery", "alt": "A shooter aiming a pistol down a long indoor range lane", "focus": "50% 45%" },
+  { "key": "solo", "pexelsId": 6091616, "role": "Solo Shooter card", "alt": "A shooter in amber safety glasses and ear defenders lining up a shot", "focus": "50% 32%" },
+  { "key": "couple", "pexelsId": 8717526, "role": "Couple Date card", "alt": "A man and a woman standing back to back, each holding a pistol", "focus": "50% 38%" },
+  { "key": "bro-blue", "pexelsId": 5202396, "role": "Bro Code card, Player Blue half", "alt": "A man in red ear protection aiming a rifle at the range", "focus": "26% 30%" },
+  { "key": "bro-red", "pexelsId": 6090925, "role": "Bro Code card, Player Red half", "alt": "A man in safety glasses looking through a rifle scope", "focus": "42% 38%" },
+  { "key": "sis-blue", "pexelsId": 6091851, "role": "Sis Code card, Player Blue half", "alt": "A woman in amber safety glasses aiming a pistol", "focus": "55% 38%" },
+  { "key": "sis-red", "pexelsId": 5202391, "role": "Sis Code card, Player Red half", "alt": "A woman in red ear protection aiming a rifle down the range", "focus": "44% 45%" },
+  { "key": "safety", "pexelsId": 6090784, "role": "Safety section", "alt": "A shooter in safety glasses and ear defenders steadying a rifle on the bench", "focus": "50% 35%" },
+  { "key": "aim", "pexelsId": 28231808, "role": "How it works: Aim", "alt": "Two hands wrapped around a pistol grip, lining up the sights", "focus": "40% 50%" },
+  { "key": "score-check", "pexelsId": 5202441, "role": "How it works: Brag / gallery", "alt": "Checking the score on a paper target after a round", "focus": "45% 50%" },
+  { "key": "target-holes", "pexelsId": 5202417, "role": "Gallery", "alt": "A paper target with a tight group of holes near the centre", "focus": "50% 40%" },
+  { "key": "lane-rifle", "pexelsId": 6091609, "role": "Gallery", "alt": "A shooter with a rifle in an indoor lane", "focus": "55% 45%" },
+  { "key": "bench-rifle", "pexelsId": 6090839, "role": "Gallery", "alt": "A shooter at the bench lining up a scoped rifle", "focus": "55% 50%" },
+  { "key": "air-rifle", "pexelsId": 864987, "role": "Gallery", "alt": "A scoped air rifle resting on its padded bag", "focus": "50% 50%" },
+  { "key": "sandbag", "pexelsId": 6090800, "role": "Gallery", "alt": "A rifle muzzle resting on a sandbag at the firing line", "focus": "40% 50%" },
+  { "key": "pistol-blue", "pexelsId": 8108721, "role": "Gallery", "alt": "A steel pistol lit in blue on a mesh surface", "focus": "50% 50%" },
+  { "key": "target-stand", "pexelsId": 6091284, "role": "Gallery", "alt": "A paper target on its stand down the range", "focus": "50% 40%" },
+  { "key": "scope", "pexelsId": 6091857, "role": "Gallery", "alt": "A shooter in safety glasses aiming a pistol", "focus": "50% 45%" }
+]

@@ -1,0 +1,287 @@
+{
+  "hero-lane": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter in red ear protection aiming down an indoor range at a paper target",
+    "focus": "62% 50%",
+    "lqip": "data:image/webp;base64,UklGRqYAAABXRUJQVlA4IJoAAAAQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JQBbZBC349hgWdBp1H5qP0AD+8qugjiTLZ2Vv0f71dKj1+5bB+QKGUR7lpUkzQs3M74QdMlpkqjP/G9f5kPREjwC1GgUzx9y3nAfPmz2+VM7lz5GnBgPCwNVx6qEfoe6E6SbJ7nhj7moseJz2TQrU4KkgXamsV/D0Z9RpNDBX1GAA",
+    "credit": "https://www.pexels.com/photo/5202378/"
+  },
+  "lane-pistol": {
+    "width": 2400,
+    "height": 3600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter aiming a pistol down a long indoor range lane",
+    "focus": "50% 45%",
+    "lqip": "data:image/webp;base64,UklGRsYAAABXRUJQVlA4ILoAAABQBgCdASoYACQAPt1io02opiMsNVgMAYAbiWcAzygWc11sq6ME4G3nYf2xL7NIDqZv9cJ0wgAKlLuvIAD+cLUK2uvU5/pXLMkHuSeDqdUFeucbz0Xt2/KLXMMDReyIFURv+gPVIjRIHZ4VPotSMwMXIqM8nzqyJFIiH1u5WLt9V/U8fgRkECNCckqqFtfjY2iP2YYU8TKXbz1yjGDelN91K9/tcMw5EmFIgG+h97vbmSHgnneJswgAAAA=",
+    "credit": "https://www.pexels.com/photo/6091850/"
+  },
+  "solo": {
+    "width": 2400,
+    "height": 3600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter in amber safety glasses and ear defenders lining up a shot",
+    "focus": "50% 32%",
+    "lqip": "data:image/webp;base64,UklGRtAAAABXRUJQVlA4IMQAAACwBgCdASoYACQAPu1mpU2ppiMiNVQIATAdiWMAw3ALNwCKSmM1/cP9rwocAeZk16FhDecH81TCGJgx2Q+4AAD+2SuWGamNqeXzzb5EykTIRGEYdJuU9M8rMb4Mx7pIW7YQ29hSEjaClAF46fjo5WkgXnNKhbZi5Ym3dQZfCWhQAUoLzAXlhJD7XrV/GcuKysFwOwzl598gCX7GwIWQik2Z62LQX/DoVpFR2i7+4vjoUG0I3c+vUYBINhAX6I74B80QwAAA",
+    "credit": "https://www.pexels.com/photo/6091616/"
+  },
+  "couple": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A man and a woman standing back to back, each holding a pistol",
+    "focus": "50% 38%",
+    "lqip": "data:image/webp;base64,UklGRnQAAABXRUJQVlA4IGgAAACwAwCdASoYABAAPu1iqU2ppaOiMAgBMB2JZAC7AB5Vhs1nR5yrAAD+nsQaAPtLo/NGigeT+epQBz1OYQQ2cBzC15MGz6qXGn5V2q1J/j9Y43smbKuMWQX8UhqaueSXfcEpUhB8PMTgAA==",
+    "credit": "https://www.pexels.com/photo/8717526/"
+  },
+  "bro-blue": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A man in red ear protection aiming a rifle at the range",
+    "focus": "26% 30%",
+    "lqip": "data:image/webp;base64,UklGRogAAABXRUJQVlA4IHwAAABQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JZQDI0/7AzHZCD6U7R99AafWAAP7aFUtZoWa5GvR8QrzdAsJRnRjDN/d9SSF3L1rbq+KU66gJDHSXnZebohFZ3vM9c8ZVNd7tNUogFPmEPSg8gFQlr6219l9MJEmyszlTAAAA",
+    "credit": "https://www.pexels.com/photo/5202396/"
+  },
+  "bro-red": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A man in safety glasses looking through a rifle scope",
+    "focus": "42% 38%",
+    "lqip": "data:image/webp;base64,UklGRnoAAABXRUJQVlA4IG4AAAAwBACdASoYABAAPu1kqk4ppaQiMAgBMB2JZwDE2BiZkdzLhHVR9Q2DYgAA/vK0iWzElU2gbpnxx4JAbQ02aNJVr6+eZIkSsjDu0teuB8G1BUn8I5iMT4SnwGyjAD8C4BPSn8b+3GoHuRuwRAAAAA==",
+    "credit": "https://www.pexels.com/photo/6090925/"
+  },
+  "sis-blue": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A woman in amber safety glasses aiming a pistol",
+    "focus": "55% 38%",
+    "lqip": "data:image/webp;base64,UklGRooAAABXRUJQVlA4IH4AAAAwBACdASoYABAAPu1krU6ppaSiMAgBMB2JYwCsAB6W/MllDlpcTE+uUQAA/tlY4Ybvyox7moQzsJhnQg9nS3u9Yu+2Nl4MxEwUnq/WaRZoIJVhlq2zqmzm0cVtkwzOtNmK7Xz3JhA/HFK2WyCcddeIsfuJuQx6CZAW0Y2AAAA=",
+    "credit": "https://www.pexels.com/photo/6091851/"
+  },
+  "sis-red": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A woman in red ear protection aiming a rifle down the range",
+    "focus": "44% 45%",
+    "lqip": "data:image/webp;base64,UklGRrQAAABXRUJQVlA4IKgAAACQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JQBb3MZAYCo5pkQ89C05wcOW1xyAA/umwTHZZW/iUM1aHocfqrNUH50DFPm1/w3GNeC83WCBi3bJAUmvdgf5EjsCZ/+H9CX2iHpJ8Y8DRq6iy+/p0PMuRpicudJZAipV2gA3qR3Z1QxJX9SAayVUHwK14MPsqGv1m52Tx97llNYIfSXk+OXc2cKRkUbDiAAA=",
+    "credit": "https://www.pexels.com/photo/5202391/"
+  },
+  "safety": {
+    "width": 2400,
+    "height": 3600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter in safety glasses and ear defenders steadying a rifle on the bench",
+    "focus": "50% 35%",
+    "lqip": "data:image/webp;base64,UklGRsAAAABXRUJQVlA4ILQAAADwBQCdASoYACQAPu1kpk2ppaMiMBVdUTAdiWUAy22n6M7TedfMgkWa8sd6yOWUM3rU76gO72cMAAD+9W+IYA/IqF0ehr+khthX8rsk41fWHXYgbZgsLzhr1UuY0EvNqFmiLLudMSJeT6RmBB7Oh7oizZpt32G8SLB4psqwz/WcNDHOX5Y5fRtz3hLJI6kX6n8LRdTVWv1HLQAZLFV9pQ6p/H+1dhVX4Uo3l/EqDB6qnL4AAAA=",
+    "credit": "https://www.pexels.com/photo/6090784/"
+  },
+  "aim": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "Two hands wrapped around a pistol grip, lining up the sights",
+    "focus": "40% 50%",
+    "lqip": "data:image/webp;base64,UklGRo4AAABXRUJQVlA4IIIAAAAQBACdASoYABAAPu1kqU2ppaOiMAgBMB2JYgC7ACFSpvQr0xfEL4INIAD+6++ek5uQmypBXh0/j6zSQ5mAPZtx/pNgrya9i+icDe7PuyUXb57pwg0z9BQqHwxo+yN9ildL9a8nzrA+KpCk00a+A46d1onhBwaQ5uIHLPvl40+8CoAA",
+    "credit": "https://www.pexels.com/photo/28231808/"
+  },
+  "score-check": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "Checking the score on a paper target after a round",
+    "focus": "45% 50%",
+    "lqip": "data:image/webp;base64,UklGRtYAAABXRUJQVlA4IMoAAADQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JZQDG9dwLfIb+/KHgWqQY9xfKkCwoAAD+8dAjvtpLkajuF3o1B++6XOYiTdGXkA8nP7fTXu3WTGHXxz7CPTBFJvWzpsaKjM72kv6adGKkhHgFC+/og162X24EVcmnv72r657/JMvD2UMPn/8FsUkAQD1y86fDPm0bl872e26+c/FmybosmmrWqALclKnboKzboTfBwm+6PX7zKgLSyhHxhOzFYHU3XKygAP0dEGA+kUAA",
+    "credit": "https://www.pexels.com/photo/5202441/"
+  },
+  "target-holes": {
+    "width": 2400,
+    "height": 3600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A paper target with a tight group of holes near the centre",
+    "focus": "50% 40%",
+    "lqip": "data:image/webp;base64,UklGRhwBAABXRUJQVlA4IBABAADQBgCdASoYACQAPuliqU2pJaQiKq35IB0JQBh9gULLSnNkEBAnQ7G3W/9s069ngZZUjI2QIOs6xxudZrf0TAAA/vplEJXNPVJ/odRh9XqX5tpo2Mf4MbREZ8UFePllKVwyapNYcUDyWP2gCFOIk8NHZje1aVu/6gaKQvgnC/73ZDdKU2Lgr7KVilPfVYF649aUV7ufDf7WL65b6gI35Dxg3qX+qB76eHDCrqiwyyU1slnoAF5pYaTEhmMD679RMImvEFDSpYkrslmIU3iNLONXiO31EhMAE8ailZYSPaV1iZVSmAJmrF7JYlS4NstOtCvR2718xqOjvsl6VvrDe9XXFLyVRDiz7k0l8nRighAAAA==",
+    "credit": "https://www.pexels.com/photo/5202417/"
+  },
+  "lane-rifle": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter with a rifle in an indoor lane",
+    "focus": "55% 45%",
+    "lqip": "data:image/webp;base64,UklGRpAAAABXRUJQVlA4IIQAAADQAwCdASoYABAAPu1iqU2ppaOiMAgBMB2JZwAASg+cN6t+sA8qN/AA/s9JtnUOUdsKQzpI6709G6rl0AjLjVfs4+V6Q80xOMs8RzFM8OHz7xc/EdCwpRphjNyDmRXogYEI/45ACsvPyxEF+5wv2DB8b6sTHtbB3L1XwB3mc2B0kcgTcAA=",
+    "credit": "https://www.pexels.com/photo/6091609/"
+  },
+  "bench-rifle": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter at the bench lining up a scoped rifle",
+    "focus": "55% 50%",
+    "lqip": "data:image/webp;base64,UklGRogAAABXRUJQVlA4IHwAAAAQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JZQC7ABom79L/pYY3p8RAAAD+QMTPJVpFJTvsw++v7vFijebO9MliAt1cJ2GGsxsK9pFjX4Rkb8zBumGVZWbdMzj/q5g0LDeOCpWihA3ofK8uFm0OyvkRq1lb5O/lN+M56AAA",
+    "credit": "https://www.pexels.com/photo/6090839/"
+  },
+  "air-rifle": {
+    "width": 2400,
+    "height": 1602,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A scoped air rifle resting on its padded bag",
+    "focus": "50% 50%",
+    "lqip": "data:image/webp;base64,UklGRqwAAABXRUJQVlA4IKAAAACwBACdASoYABAAPu1iqU2ppaOiMAgBMB2JZQC7H8AguhYZAXgIyBHXxXJ2Z7IAAP7c/K8RG1I0TjE6tdJJlAOsmq0+yhSJZ/6/r8o5nNms2Cn9Wxr2c8uo7QU6RHXN32uT6YaGKKVMrc5MMAQByIj4tno6ZEIH0lneERVjnbD4Yg964V4oeupxmsUzrU7DGF9VdQXjCWDvSa5xhIgAYAAA",
+    "credit": "https://www.pexels.com/photo/864987/"
+  },
+  "sandbag": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A rifle muzzle resting on a sandbag at the firing line",
+    "focus": "40% 50%",
+    "lqip": "data:image/webp;base64,UklGRoAAAABXRUJQVlA4IHQAAAAQBACdASoYABAAPu1iqU2ppaOiMAgBMB2JZQC7MoADg/+jX4nkHu5MkAD+6VQSVU4qsT3MTGQb5/QUQq6VbViJxBpXF77E3m7ihhn73UzyPCHJ77u54y5Qs25lyWTf1Sy9kbsiO1YXcLPzlj8Lkg+JcBgAAA==",
+    "credit": "https://www.pexels.com/photo/6090800/"
+  },
+  "pistol-blue": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A steel pistol lit in blue on a mesh surface",
+    "focus": "50% 50%",
+    "lqip": "data:image/webp;base64,UklGRkwAAABXRUJQVlA4IEAAAADQAwCdASoYABAAPu1kqU4ppaOiMAgBMB2JZwDE2CHf3nrCOmop4AAA/vKX3WwkmaGy0YJD6GbrVBavtcwfAAAA",
+    "credit": "https://www.pexels.com/photo/8108721/"
+  },
+  "target-stand": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A paper target on its stand down the range",
+    "focus": "50% 40%",
+    "lqip": "data:image/webp;base64,UklGRogAAABXRUJQVlA4IHwAAACwAwCdASoYABAAPu1kqk4ppaQiMAgBMB2JZwAAQimuxUpjqWv9AAD+7RKp9HQFd6z1/7p5X+CCID5Aaq3X7EYI9V9WwYvHv1ESvlq3lptM/6a1Xx+Dg/H3uZFyd35/6GxCzI0OOyVEy++2fq2WsF205fGy2jswxt0PgAAA",
+    "credit": "https://www.pexels.com/photo/6091284/"
+  },
+  "scope": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1200,
+      1600,
+      2000
+    ],
+    "alt": "A shooter in safety glasses aiming a pistol",
+    "focus": "50% 45%",
+    "lqip": "data:image/webp;base64,UklGRpQAAABXRUJQVlA4IIgAAABwBACdASoYABAAPu1iqk2ppaQiMAgBMB2JZwDE2Yx21ZSjq50HPsDtnx+jgAD9mNu3mQM+6dzb51VgiF5JXc7lH+XWoRQ4QPy1Uk3ykmoGiipshr8aeA7bOZaFuZiw1FiP/OnRuLgrHU1FOP8PAEwuZ5J3UFFShTAqjn2H0MeqsqpN8rnmoAAA",
+    "credit": "https://www.pexels.com/photo/6091857/"
+  }
+}
