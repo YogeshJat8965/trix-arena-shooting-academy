@@ -134,7 +134,9 @@ export function HeroMotion({ children }: { children: ReactNode }) {
           m.stick = Math.min(0, Math.round(vh / 2 - centre)); // sticks with the card centred
           m.dy = Math.max(0, vh / 2 - centre); // short screens: card already above centre
           m.run = Math.round(vh * 0.7);
-          m.carry = Math.round(vh * 0.8); // after the zoom: bring the next section up too
+          // after the zoom: scroll on until the next section (the marquee) reaches the top.
+          // When the sticky hero lets go, that section sits at stick + hero height.
+          m.carry = Math.max(0, Math.round(m.stick + inner.offsetHeight));
           // black bull (radius ≈ 0.276 × card) grows to cover the screen's half-diagonal
           const cover = Math.hypot(window.innerWidth, vh) / 2 / (0.276 * cardEl.offsetWidth);
           m.scale = Math.min(7, Math.max(3, cover * 0.95));
@@ -150,19 +152,26 @@ export function HeroMotion({ children }: { children: ReactNode }) {
           scrollTrigger: {
             trigger: inner,
             start: () => `top ${m.stick}px`,
-            end: () => `+=${m.run + m.carry}`,
+            end: () => `+=${m.run}`,
             scrub: 0.5,
-            // a small flick is enough: once the zoom starts it finishes by itself (and
-            // scrolling back up returns to the target), so nobody has to scroll a screen
-            snap: {
-              snapTo: [0, 1],
-              directional: true,
-              delay: 0.02,
-              duration: { min: 0.4, max: 1.1 },
-              ease: "power2.inOut",
-              inertia: false,
-            },
             invalidateOnRefresh: true,
+          },
+        });
+        // A small flick is enough: once the zoom starts it runs on by itself until the
+        // next section's marquee is at the top of the screen (and a flick back up returns
+        // to the target), so nobody has to scroll a whole screen.
+        const snapper = ScrollTrigger.create({
+          trigger: inner,
+          start: () => `top ${m.stick}px`,
+          end: () => `+=${m.run + m.carry}`,
+          invalidateOnRefresh: true,
+          snap: {
+            snapTo: [0, 1],
+            directional: true,
+            delay: 0.02,
+            duration: { min: 0.5, max: 1.2 },
+            ease: "power2.inOut",
+            inertia: false,
           },
         });
         tl.to({}, { duration: 0.05 }) // the target sits centred, ready to shoot
@@ -196,11 +205,10 @@ export function HeroMotion({ children }: { children: ReactNode }) {
             { ...from, opacity: 1, ease: "power2.in", duration: 1 },
             0.05,
           );
-        // the zoom (1.05 long) covers `run`; this empty stretch covers `carry` (0.8 / 0.7 vh)
-        tl.to({}, { duration: 1.05 * (0.8 / 0.7) });
         requestAnimationFrame(() => ScrollTrigger.refresh());
         return () => {
           ScrollTrigger.removeEventListener("refreshInit", measure);
+          snapper.kill();
           spacer.remove();
           inner.style.position = "";
           inner.style.top = "";
