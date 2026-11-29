@@ -13,12 +13,13 @@ const bigShoulders = Big_Shoulders({
   adjustFontFallback: false, // no metric overrides exist for this family
 });
 
-// Stencil cut of the same family, for lane numbers and range commands only.
+// Stencil cut of the same family, for lane numbers and range commands only. "block":
+// the intro's LOAD · READY · FIRE must never flash in a fallback font on slow networks.
 const bigShouldersStencil = Big_Shoulders_Stencil({
   variable: "--font-big-shoulders-stencil",
   subsets: ["latin"],
   axes: ["opsz"],
-  display: "swap",
+  display: "block",
   adjustFontFallback: false,
 });
 
@@ -57,12 +58,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <head>
-        {/* Before first paint: skip the intro for returning visitors and reduced motion,
-            so it never flashes. Runs once, synchronously; tiny on purpose. */}
+        {/* Before first paint: skip the intro for reduced motion, so it never flashes.
+            Runs once, synchronously; tiny on purpose. */}
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{var d=document.documentElement;if(sessionStorage.getItem('trix:pl')||matchMedia('(prefers-reduced-motion: reduce)').matches)d.dataset.pl='done'}catch(e){}",
+              "try{if(matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.dataset.pl='done'}catch(e){}",
           }}
         />
         <noscript>

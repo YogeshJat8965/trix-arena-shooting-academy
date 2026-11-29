@@ -106,7 +106,7 @@ Skillzza mein petals aur star ki tarah, yahan ye motifs ek library banenge aur p
 1. **Hero: "Take your first shot."** Ek paper target hoga, cursor scope reticle ban jayega jo asli aim ki tarah **halka hilta hai**, aur mouse rok ke rakho to steady ho jata hai. Click ya tap karo to paper mein pellet hole banega aur score aayega (`9.7`), saath mein recoil micro-shake, sound aur haptic. 3 shots ke baad: *"28.4 / 30. Not bad. Now try it for real →"* aur **Book**.
 2. **Duel mode:** "Challenge a friend" pe click karke Blue ke 3 shots, phir Red ke 3. Winner announce hoga, phir *"Settle it for real →"* se Duo booking khulegi. Score WhatsApp pe share karne ka option bhi hoga ("I scored 28.4. Beat that 👉 link").
 3. **Easter egg:** 3 baar 10 maara to "SHARPSHOOTER" badge animation.
-4. **Preloader:** logo draw hoga + `LOAD · READY · FIRE`. 1.6 second se kam, aur session mein sirf ek baar.
+4. **Preloader:** logo draw hoga + `LOAD · READY · FIRE`. Har reload par chalta hai: page load hone tak "FIRE" par rukta hai (max ~3 sec), phir khulta hai, taaki loader hatte hi poora bana page dikhe.
 5. **Scope-zoom transition:** hero se next section mein scope ke andar zoom karke jayenge.
 6. **Custom cursor (desktop):** chhota crosshair, jo buttons pe "lock-on" brackets mein badal jata hai.
 7. **Live "Open now" badge:** "Range open · closes 9 PM" / "Opens at 12 PM" (IST time ke hisaab se).
@@ -276,7 +276,7 @@ Trix/
 - ✅ **Review:** copy ki tone sahi hai? Photos ka selection theek hai? Gun art kaisa laga?
 
 ### Phase 3: Site shell + global interactions ✅ (review pending)
-> **Kaise dekhein:** `npm run dev` → http://localhost:3000 (preloader dobara dekhna ho to naya private window kholo)
+> **Kaise dekhein:** `npm run dev` → http://localhost:3000 (preloader har reload par chalta hai)
 > **Bana:** `src/app/(site)/` route group (navbar/footer sirf site pages pe, styleguide pe nahi) · `src/components/shell/` (Navbar, MobileMenu, Footer, Preloader, Cursor, SmoothScroll, ScrollRuler, FloatingCtas, SoundToggle, OpenStatus, ShellSfx) · `/book` placeholder · home pe section placeholders
 > **Plan se hatke:** full lane nav ≥1280px pe (usse chhoti screens pe menu button); distance ruler sirf ≥1536px pe, kyunki usse chhoti screens pe content ke upar aata tha.
 - Navbar (logo, links, open-now badge, sound toggle, Book) + full-screen mobile menu

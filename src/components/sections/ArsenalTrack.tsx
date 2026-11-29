@@ -5,6 +5,7 @@ import gsap from "gsap";
 import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
+import { READY_EVENT, isReady } from "@/components/shell/Preloader";
 
 gsap.registerPlugin(DrawSVGPlugin, ScrollTrigger, useGSAP);
 
@@ -67,7 +68,10 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
         const tr = track.current;
         if (!tr) return;
         const panels = gsap.utils.toArray<HTMLElement>("[data-panel]", tr);
-        const ctl = new Map<Element, { play: () => void; arm: () => void }>();
+        // Arming measures every line of a drawing (DrawSVG), which is real work: it's done
+        // lazily, never during page load. Panels arm one per idle moment after the intro,
+        // or right before they play, and re-arm once they've left the screen.
+        const ctl = new Map<Element, { play: () => void; arm: () => void; armIfIdle: () => void }>();
         const everything: Element[] = [];
         for (const panel of panels) {
           const q = (sel: string) => Array.from(panel.querySelectorAll(sel));
@@ -78,8 +82,11 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
           const labels = q("[data-callout-label]");
           everything.push(...ink, ...body, ...dots, ...lines, ...labels);
           let shown = false;
+          let armed = false;
           let tl: gsap.core.Timeline | null = null;
           const arm = () => {
+            if (armed) return;
+            armed = true;
             shown = false;
             tl?.kill();
             gsap.set(ink, { drawSVG: "0%" });
@@ -90,6 +97,8 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
           };
           const play = () => {
             if (shown) return;
+            arm();
+            armed = false;
             shown = true;
             tl = gsap
               .timeline()
@@ -99,9 +108,8 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
               .to(lines, { drawSVG: "100%", duration: 0.5, ease: "power2.out", stagger: 0.12 }, 1.05)
               .to(labels, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out", stagger: 0.12 }, 1.35);
           };
-          arm();
           const stage = panel.querySelector("[data-stage]") ?? panel;
-          ctl.set(stage, { play, arm });
+          ctl.set(stage, { play, arm: () => shown && arm(), armIfIdle: () => !shown && arm() });
         }
         const io = new IntersectionObserver(
           (entries) => {
@@ -115,7 +123,32 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
           { threshold: [0, 0.5] },
         );
         ctl.forEach((_, el) => io.observe(el));
+
+        // pre-arm off-screen panels in idle time, once the intro and the hero entrance are done
+        let timer = 0;
+        let cancelled = false;
+        const later = (fn: () => void) => {
+          if (cancelled) return;
+          if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 2000 });
+          else timer = window.setTimeout(fn, 200);
+        };
+        const queue = [...ctl.values()];
+        const next = () => {
+          const c = queue.shift();
+          if (!c || cancelled) return;
+          c.armIfIdle();
+          later(next);
+        };
+        const start = () => {
+          timer = window.setTimeout(() => later(next), 2200);
+        };
+        if (isReady()) start();
+        else window.addEventListener(READY_EVENT, start, { once: true });
+
         return () => {
+          window.removeEventListener(READY_EVENT, start);
+          cancelled = true;
+          clearTimeout(timer);
           io.disconnect();
           gsap.killTweensOf(everything);
           gsap.set(everything, { clearProps: "opacity,transform,strokeDasharray,strokeDashoffset" });

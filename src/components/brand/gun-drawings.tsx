@@ -148,19 +148,25 @@ function render(dw: Drawing, id: string) {
   const k = dw.box[2] / 330; // checkering pitch scales with the drawing
   const [fx, fy, frx] = dw.floor;
   const outline = dw.parts.filter((p) => p.ink !== false);
+  const used = new Set(dw.parts.map((p) => p.m));
   return (
     <>
       <defs>
-        {Object.entries(GRADIENTS).map(([name, stops]) => (
-          <linearGradient key={name} id={u(name)} x1="0" x2="0" y1="0" y2="1">
-            {stops.map(([o, c]) => (
-              <stop key={o} offset={o} stopColor={c} />
-            ))}
-          </linearGradient>
-        ))}
-        <pattern id={u("knurl")} width={k} height={k} patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
-          <path d={`M0 0V${k}M0 0H${k}`} stroke="#fff" strokeOpacity="0.08" strokeWidth={k * 0.25} />
-        </pattern>
+        {/* only the materials this gun uses: keeps the page's DOM (and hydration) lean */}
+        {Object.entries(GRADIENTS)
+          .filter(([name]) => used.has(name as Material))
+          .map(([name, stops]) => (
+            <linearGradient key={name} id={u(name)} x1="0" x2="0" y1="0" y2="1">
+              {stops.map(([o, c]) => (
+                <stop key={o} offset={o} stopColor={c} />
+              ))}
+            </linearGradient>
+          ))}
+        {used.has("knurl") && (
+          <pattern id={u("knurl")} width={k} height={k} patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
+            <path d={`M0 0V${k}M0 0H${k}`} stroke="#fff" strokeOpacity="0.08" strokeWidth={k * 0.25} />
+          </pattern>
+        )}
         <radialGradient id={u("floor")}>
           <stop offset="0" stopColor="#000" stopOpacity="0.7" />
           <stop offset="1" stopColor="#000" stopOpacity="0" />

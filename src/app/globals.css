@@ -168,12 +168,12 @@ dialog :is(a[href], button:not(:disabled), summary, label:has(input:not(:disable
   cursor: pointer;
 }
 
-/* intro: hidden for returning visitors / reduced motion; failsafe if JS never runs */
+/* intro: hidden for reduced motion; failsafe if JS never runs (or never finishes) */
 html[data-pl="done"] .preloader {
   display: none;
 }
 .preloader {
-  animation: pl-failsafe 0.4s ease 5s forwards;
+  animation: pl-failsafe 0.4s ease 9s forwards;
 }
 @keyframes pl-failsafe {
   to {
@@ -190,7 +190,7 @@ html[data-pl="done"] .preloader {
 @media (prefers-reduced-motion: no-preference) {
   html:not(.hero-shown) :is([data-hero-in], [data-hero-line], [data-hero="card"]) {
     opacity: 0;
-    animation: hero-failsafe 0.01s linear 6s forwards;
+    animation: hero-failsafe 0.01s linear 9.5s forwards;
   }
 }
 @keyframes hero-failsafe {

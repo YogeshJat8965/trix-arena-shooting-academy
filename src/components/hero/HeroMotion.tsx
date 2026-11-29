@@ -30,7 +30,8 @@ export function HeroMotion({ children }: { children: ReactNode }) {
       const enter = () => {
         document.documentElement.classList.add("hero-shown");
         const tl = gsap.timeline({ defaults: { ease: "expo.out" } });
-        tl.fromTo(q('[data-hero="bg"]'), { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 1.4 }, 0)
+        // the backdrop is already showing behind the intro: just let it settle back
+        tl.fromTo(q('[data-hero="bg"]'), { scale: 1.06 }, { scale: 1, duration: 1.8 }, 0)
           .fromTo(
             q("[data-hero-line]"),
             { opacity: 1, yPercent: 105 },
