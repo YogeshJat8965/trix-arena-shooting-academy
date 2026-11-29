@@ -25,8 +25,10 @@ export function FloatingCtas() {
         inert={!show}
       >
         <div className="flex items-center gap-2 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <ButtonLink href="/book" className="flex-1 px-4! tracking-[0.05em]!" size="md" icon="none">
-            Book a lane · from {formatINR(fromPrice)}
+          <ButtonLink href="/book" className="min-w-0 flex-1 px-4! tracking-[0.05em]!" size="md" icon="none">
+            {/* narrow phones (< 380px): shorter, so the WhatsApp button keeps its place */}
+            <span className="hidden min-[380px]:inline">Book a lane · from</span>
+            <span className="min-[380px]:hidden">Book · from</span> {formatINR(fromPrice)}
           </ButtonLink>
           <a
             href={whatsappHref()}

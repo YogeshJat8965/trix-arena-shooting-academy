@@ -82,8 +82,8 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
       >
         {pad(index + 1)}
       </span>
-      <div className="relative grid items-center gap-8 lg:mx-auto lg:w-full lg:max-w-[1440px] lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.65fr)] lg:gap-16 lg:px-10">
-        <div className="order-2 flex flex-col gap-4 lg:order-1">
+      <div className="relative grid items-center gap-5 sm:gap-8 lg:mx-auto lg:w-full lg:max-w-[1440px] lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.65fr)] lg:gap-16 lg:px-10">
+        <div className="order-2 flex flex-col gap-3 sm:gap-4 lg:order-1">
           <span className="eyebrow text-red">
             {main.role}{" "}
             <span className="text-mute">
@@ -99,8 +99,8 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
           <p className="data text-xs text-mute">
             {main.kind} · {ids.flatMap((g) => GUNS[g].features).join(" · ")}
           </p>
-          <p className="max-w-sm text-bone/85">{pair ? `${main.line}` : main.line}</p>
-          <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-steel/60 pt-4">
+          <p className="max-w-sm text-sm text-bone/85 sm:text-base">{pair ? `${main.line}` : main.line}</p>
+          <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-2.5 border-t border-steel/60 pt-3 sm:mt-2 sm:gap-y-3 sm:pt-4">
             {pellets.map((x) => (
               <div key={x.name}>
                 <dt className="eyebrow text-[0.65rem] text-mute">{x.name}</dt>
@@ -120,7 +120,7 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
 
         <div
           data-stage
-          className="blueprint-grid relative order-1 flex min-h-[34vh] flex-col items-center justify-center gap-10 border border-blue/10 px-6 py-16 sm:px-10 lg:order-2 lg:min-h-[58vh] lg:flex-row lg:gap-6 lg:px-12"
+          className="blueprint-grid relative order-1 flex min-h-[30vh] flex-col items-center justify-center gap-10 border border-blue/10 px-6 py-14 sm:px-10 sm:py-16 lg:order-2 lg:min-h-[58vh] lg:flex-row lg:gap-6 lg:px-12"
         >
           {ids.map((g, i) => (
             <div key={g} className={`flex w-full items-center justify-center ${pair ? "lg:w-1/2" : ""}`}>
@@ -144,8 +144,8 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
 /** Lane 02: the five guns as spec sheets. */
 export function Arsenal() {
   return (
-    <section id="arsenal" className="relative bg-ink-0 pb-24 sm:pb-32 lg:pb-0">
-      <Reveal className="mx-auto max-w-[1440px] px-5 pt-24 pb-12 sm:px-8 sm:pt-32 lg:px-10 lg:pb-4">
+    <section id="arsenal" className="relative bg-ink-0 pb-16 sm:pb-32 lg:pb-0">
+      <Reveal className="mx-auto max-w-[1440px] px-5 pt-16 pb-10 sm:px-8 sm:pt-32 lg:px-10 lg:pb-4">
         <div data-reveal="up">
           <LaneMarker lane={ARSENAL.lane} label={ARSENAL.label} />
         </div>

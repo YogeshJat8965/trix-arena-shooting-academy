@@ -14,7 +14,7 @@ import { fromPrice, mapsHref, telHref, whatsappHref } from "@/lib/contact";
 /** Lane 07: the last call to book, and how to find the range. */
 export function Visit() {
   return (
-    <Reveal as="section" id="visit" className="relative isolate overflow-hidden bg-ink-0 py-24 sm:py-36">
+    <Reveal as="section" id="visit" className="relative isolate overflow-hidden bg-ink-0 py-16 sm:py-36">
       <div aria-hidden className="absolute inset-0 -z-10">
         <Photo k="lane-pistol" sizes="100vw" decorative className="opacity-30" focus="50% 40%" />
         <div className="absolute inset-0 bg-linear-to-b from-ink-0 via-ink-0/60 to-ink-0" />
@@ -40,7 +40,7 @@ export function Visit() {
             </span>
           </h2>
           <p data-reveal="up" className="eyebrow mt-6 text-mute">
-            {FINAL_CTA.sub} · From {formatINR(fromPrice)}
+            {FINAL_CTA.sub} · <span className="whitespace-nowrap">From {formatINR(fromPrice)}</span>
           </p>
           <div data-reveal="up" className="mt-9 flex flex-wrap items-center gap-4">
             <ButtonLink href="/book" size="lg">

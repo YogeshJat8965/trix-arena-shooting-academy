@@ -9,9 +9,9 @@ import { TargetGame } from "./TargetGame";
 /** Home hero: the pitch on the left, the practice target on the right. */
 export function Hero() {
   return (
-    <section id="top" aria-label="Trix Arena" className="relative isolate overflow-hidden bg-ink-0">
+    <section id="top" aria-label="Trix Arena" className="relative isolate overflow-clip bg-ink-0">
       <HeroMotion>
-        <div className="relative flex min-h-[100svh] flex-col pt-[72px]">
+        <div data-hero="pin" className="relative flex min-h-[100svh] flex-col pt-[72px]">
           {/* backdrop: the range down the lane, pushed back hard */}
           <div data-hero="bg" aria-hidden className="absolute inset-0 -z-10">
             <Photo k="hero-lane" sizes="100vw" priority decorative className="opacity-45" />

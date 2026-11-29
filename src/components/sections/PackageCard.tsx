@@ -64,7 +64,7 @@ export function PackageCard({ p }: { p: Package }) {
   return (
     <Viewfinder className="h-full" offset={8}>
       <article className="group/card relative flex h-full flex-col overflow-hidden border border-ink-3 bg-ink-2">
-        <div className="relative aspect-[16/10] overflow-hidden bg-ink-3">
+        <div className="relative aspect-[2/1] overflow-hidden bg-ink-3 sm:aspect-[16/10]">
           <Portrait p={p} />
           <div aria-hidden className="absolute inset-x-0 top-0 h-20 bg-linear-to-b from-ink/80 to-transparent" />
           <span className="eyebrow absolute top-4 left-4 inline-flex items-center gap-2 text-bone">
@@ -80,33 +80,36 @@ export function PackageCard({ p }: { p: Package }) {
           <span className="absolute -top-3 -right-3 size-6 rounded-full bg-ink" />
         </div>
 
-        <div className="metal flex flex-1 flex-col gap-6 p-6 sm:p-7">
-          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="metal flex flex-1 flex-col gap-4 p-5 sm:gap-6 sm:p-7">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
             <div className="min-w-0">
               <span className={`eyebrow ${duo ? "text-blue" : "text-red"}`}>{p.hook}</span>
-              <h3 className="font-display mt-2 text-[clamp(2.2rem,3.4vw,3rem)] leading-[0.9] font-extrabold uppercase">
+              <h3 className="font-display mt-1.5 text-[clamp(2rem,3.4vw,3rem)] leading-[0.9] font-extrabold uppercase sm:mt-2">
                 {p.name}
               </h3>
             </div>
             <p className="flex items-baseline gap-2 text-bone">
-              <Odometer value={p.price} className="text-4xl sm:text-[2.6rem]" />
+              <Odometer value={p.price} className="text-3xl sm:text-[2.6rem]" />
               <span className="data text-xs text-mute">{p.priceUnit}</span>
             </p>
           </div>
 
-          <p className="text-mute">{p.lines.join(" ")}</p>
+          <p className="text-sm text-mute sm:text-base">{p.lines.join(" ")}</p>
 
           <div>
-            <h4 className="eyebrow mb-3 text-mute">Loadout</h4>
+            <h4 className="eyebrow mb-2 text-mute sm:mb-3">Loadout</h4>
+            {/* phones: tighter rows, so the whole ticket fits on one screen */}
             <ul className="flex flex-col">
               {p.loadout.map((l) => (
                 <li
                   key={l.guns.join("-")}
-                  className="flex items-baseline gap-3 border-b border-steel/50 py-2 last:border-0"
+                  className="flex items-baseline gap-3 border-b border-steel/50 py-1 last:border-0 sm:py-2"
                 >
-                  <span className="data text-sm text-bone">{l.guns.map((g) => GUNS[g].name).join(" or ")}</span>
+                  <span className="data text-[0.8rem] text-bone sm:text-sm">
+                    {l.guns.map((g) => GUNS[g].name).join(" or ")}
+                  </span>
                   <span aria-hidden className="perforation h-px flex-1 self-center opacity-60" />
-                  <span className="data inline-flex items-center gap-2 text-sm text-bone">
+                  <span className="data inline-flex shrink-0 items-center gap-1.5 text-[0.8rem] text-bone sm:gap-2 sm:text-sm">
                     {l.pellets}
                     <Pellet className="h-2 w-auto text-red" title="pellets" />
                   </span>
@@ -115,7 +118,7 @@ export function PackageCard({ p }: { p: Package }) {
             </ul>
           </div>
 
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-4 border-t border-steel/60 pt-5">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-steel/60 pt-4 sm:gap-4 sm:pt-5">
             <span className="data text-xs text-mute">
               {gunCount(p)} guns · {totalPellets(p)} pellets{duo ? " shared" : ""}
             </span>

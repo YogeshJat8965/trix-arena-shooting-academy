@@ -13,7 +13,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** Lane 04: the range rules, printed on target stock like a real range placard. */
 export function Safety() {
   return (
-    <Reveal as="section" id="safety" className="paper relative overflow-hidden py-24 sm:py-32">
+    <Reveal as="section" id="safety" className="paper relative overflow-hidden py-16 sm:py-32">
       {/* perforated tear strips along the edges of the sheet */}
       <div aria-hidden className="perf-edge absolute inset-x-0 top-0 h-3" />
       <div aria-hidden className="perf-edge absolute inset-x-0 bottom-0 h-3 rotate-180" />
@@ -41,7 +41,9 @@ export function Safety() {
 
           <div data-reveal="up" className="mt-10 border-2 border-paper-ink">
             <div className="flex items-center justify-between gap-4 bg-paper-ink px-5 py-3 text-paper">
-              <span className="eyebrow">Range rules · read before you shoot</span>
+              <span className="eyebrow">
+                Range rules<span className="hidden sm:inline"> · read before you shoot</span>
+              </span>
               <ShieldIcon className="size-5 shrink-0" />
             </div>
             <ol>

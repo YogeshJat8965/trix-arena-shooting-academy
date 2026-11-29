@@ -12,7 +12,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** Lane 03: the session as five range commands. */
 export function HowItWorks() {
   return (
-    <section id="how-it-works" className="relative overflow-hidden bg-ink py-24 sm:py-32">
+    <section id="how-it-works" className="relative overflow-hidden bg-ink py-16 sm:py-32">
       <Reticle className="pointer-events-none absolute top-[18%] -left-[18%] w-[62vw] max-w-none text-bone/[0.035]" />
       <div className="relative mx-auto grid max-w-[1440px] gap-14 px-5 sm:px-8 lg:grid-cols-[0.85fr_1.4fr] lg:gap-20 lg:px-10">
         <Reveal className="self-start lg:sticky lg:top-28">

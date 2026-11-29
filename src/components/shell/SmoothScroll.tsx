@@ -15,7 +15,10 @@ let instance: Lenis | null = null;
 /** Smooth-scroll to an element, selector or y. Falls back to native scrolling. */
 export function scrollToTarget(target: string | HTMLElement | number, offset = HEADER_OFFSET) {
   if (instance) {
-    instance.scrollTo(target, { offset, duration: 1.25 });
+    // Lenis already subtracts the page's scroll-padding-top (the header height), so only
+    // pass what differs from it. force: also runs while scrolling is paused.
+    const extra = typeof target === "number" ? offset : offset - HEADER_OFFSET; // padding applies to elements only
+    instance.scrollTo(target, { offset: extra, duration: 1.25, force: true });
     return;
   }
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -44,7 +47,7 @@ export function startScroll() {
 export function SmoothScroll() {
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const lenis = new Lenis({ lerp: 0.11, anchors: { offset: HEADER_OFFSET }, stopInertiaOnNavigate: true });
+    const lenis = new Lenis({ lerp: 0.11, anchors: true, stopInertiaOnNavigate: true });
     instance = lenis;
     lenis.on("scroll", ScrollTrigger.update);
     const tick = (time: number) => lenis.raf(time * 1000);

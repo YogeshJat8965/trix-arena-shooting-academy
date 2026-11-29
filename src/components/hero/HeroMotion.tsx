@@ -15,6 +15,10 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
  *  2. Desktop scroll: the hero pins and the view zooms into the target. The card slides
  *     to centre and scales ~5×, the copy falls away, a scope vignette closes in, and the
  *     black bull fills the screen just as the next (dark) section arrives.
+ *  3. Phones/tablets: the same zoom, but the target sits under the copy there, so the hero
+ *     scrolls normally until the card is centred, holds a beat (room to shoot), then
+ *     zooms. The hold uses CSS position: sticky, which the browser keeps perfectly still
+ *     on touch scrolling (a JS pin can twitch at the start on phones).
  * Reduced motion: everything static, no pin.
  */
 export function HeroMotion({ children }: { children: ReactNode }) {
@@ -105,6 +109,90 @@ export function HeroMotion({ children }: { children: ReactNode }) {
           );
         document.fonts?.ready.then(() => ScrollTrigger.refresh());
       });
+      mm.add("(max-width: 1023px)", () => {
+        const inner = q('[data-hero="pin"]')[0] as HTMLElement | undefined;
+        const cardEl = q('[data-hero="card"]')[0] as HTMLElement | undefined;
+        if (!inner || !cardEl) return;
+        const spacer = document.createElement("div");
+        spacer.setAttribute("aria-hidden", "true");
+        el.appendChild(spacer);
+        // layout position of the card inside the hero (offsets ignore transforms)
+        const offsetIn = (node: HTMLElement) => {
+          let y = 0;
+          let n: HTMLElement | null = node;
+          while (n && n !== inner) {
+            y += n.offsetTop;
+            n = n.offsetParent as HTMLElement | null;
+          }
+          return y;
+        };
+        const m = { stick: 0, dy: 0, run: 0, scale: 4 };
+        const measure = () => {
+          const vh = window.innerHeight;
+          const centre = offsetIn(cardEl) + cardEl.offsetHeight / 2;
+          m.stick = Math.min(0, Math.round(vh / 2 - centre)); // sticks with the card centred
+          m.dy = Math.max(0, vh / 2 - centre); // short screens: card already above centre
+          m.run = Math.round(vh * 0.9);
+          // black bull (radius ≈ 0.276 × card) grows to cover the screen's half-diagonal
+          const cover = Math.hypot(window.innerWidth, vh) / 2 / (0.276 * cardEl.offsetWidth);
+          m.scale = Math.min(7, Math.max(3, cover * 0.95));
+          inner.style.position = "sticky";
+          inner.style.top = `${m.stick}px`;
+          spacer.style.height = `${m.run}px`;
+        };
+        measure();
+        ScrollTrigger.addEventListener("refreshInit", measure);
+
+        const from = { immediateRender: false };
+        const tl = gsap.timeline({
+          scrollTrigger: {
+            trigger: inner,
+            start: () => `top ${m.stick}px`,
+            end: () => `+=${m.run}`,
+            scrub: 0.5,
+            invalidateOnRefresh: true,
+          },
+        });
+        tl.to({}, { duration: 0.18 }) // hold: the target sits centred, ready to shoot
+          .fromTo(
+            q('[data-hero="copy"]'),
+            { y: 0, opacity: 1 },
+            { ...from, y: -70, opacity: 0, ease: "power1.in", duration: 0.4 },
+            0.18,
+          )
+          .fromTo(
+            q('[data-hero="stage-ui"], [data-hero="facts"]'),
+            { opacity: 1 },
+            { ...from, opacity: 0, duration: 0.25 },
+            0.18,
+          )
+          .fromTo(
+            cardEl,
+            { y: 0, scale: 1 },
+            { ...from, y: () => m.dy, scale: () => m.scale, ease: "power2.in", duration: 1 },
+            0.18,
+          )
+          .fromTo(
+            q('[data-hero="bg"]'),
+            { scale: 1, opacity: 1 },
+            { ...from, scale: 1.2, opacity: 0.3, duration: 1 },
+            0.18,
+          )
+          .fromTo(
+            q('[data-hero="vignette"]'),
+            { opacity: 0 },
+            { ...from, opacity: 1, ease: "power2.in", duration: 1 },
+            0.18,
+          );
+        requestAnimationFrame(() => ScrollTrigger.refresh());
+        return () => {
+          ScrollTrigger.removeEventListener("refreshInit", measure);
+          spacer.remove();
+          inner.style.position = "";
+          inner.style.top = "";
+        };
+      });
+
       return () => {
         window.removeEventListener(READY_EVENT, enter);
         mm.revert();

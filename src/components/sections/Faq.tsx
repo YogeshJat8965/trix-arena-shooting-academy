@@ -11,7 +11,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** Lane 06: questions as a range-rules list. Native <details>: works without JS. */
 export function Faq() {
   return (
-    <Reveal as="section" id="faq" className="relative overflow-hidden bg-ink py-24 sm:py-32">
+    <Reveal as="section" id="faq" className="relative overflow-hidden bg-ink py-16 sm:py-32">
       <Reticle className="pointer-events-none absolute -right-[20%] -bottom-[25%] w-[60vw] max-w-none text-bone/[0.035]" />
       <div className="relative mx-auto grid max-w-[1440px] gap-14 px-5 sm:px-8 lg:grid-cols-[0.8fr_1.4fr] lg:gap-20 lg:px-10">
         <div className="self-start lg:sticky lg:top-28">

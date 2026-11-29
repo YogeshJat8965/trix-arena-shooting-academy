@@ -18,6 +18,17 @@ gsap.registerPlugin(useGSAP);
 
 type Props = { open: boolean; onClose: () => void; returnFocus: RefObject<HTMLButtonElement | null> };
 
+/** Runs once the close animation has finished (a lane link's scroll). One menu per page. */
+let afterClose: (() => void) | null = null;
+const queueAfterClose = (fn: () => void) => {
+  afterClose = fn;
+};
+const runAfterClose = () => {
+  const fn = afterClose;
+  afterClose = null;
+  fn?.();
+};
+
 // The menu opens like a scope iris from the menu button (top right).
 const IRIS_AT = "calc(100% - 44px) 36px";
 
@@ -27,6 +38,10 @@ export function MobileMenu({ open, onClose, returnFocus }: Props) {
   const closeBtn = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
   const laneLink = useLaneLink();
+  const closeThen = (then: () => void) => {
+    queueAfterClose(then);
+    onClose();
+  };
 
   useGSAP(
     () => {
@@ -63,6 +78,7 @@ export function MobileMenu({ open, onClose, returnFocus }: Props) {
           gsap.set(el, { visibility: "hidden" });
           startScroll();
           document.documentElement.style.overflow = "";
+          runAfterClose();
         };
         if (reduce) done();
         else
@@ -93,21 +109,27 @@ export function MobileMenu({ open, onClose, returnFocus }: Props) {
       aria-modal="true"
       aria-label="Menu"
       inert={!open}
-      className="fixed inset-0 z-[60] flex flex-col overflow-y-auto bg-ink-0 xl:hidden"
+      className="fixed inset-0 z-[60] flex flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-ink-0 xl:hidden"
       data-lenis-prevent
     >
-      <TargetRings className="pointer-events-none absolute -right-[40%] -bottom-[20%] w-[130%] text-bone/[0.05]" />
+      {/* clipped in its own box: hanging off the edges it made the menu scroll */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <TargetRings className="absolute -right-[40%] -bottom-[20%] w-[130%] text-bone/[0.05]" />
+      </div>
       <div className="relative flex h-[72px] shrink-0 items-center justify-between px-5 sm:px-8">
         <span className="eyebrow text-mute">Choose your lane</span>
-        <button
-          ref={closeBtn}
-          type="button"
-          onClick={onClose}
-          className="inline-flex size-11 items-center justify-center border border-steel text-bone"
-          aria-label="Close menu"
-        >
-          <CloseIcon className="size-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <SoundToggle />
+          <button
+            ref={closeBtn}
+            type="button"
+            onClick={onClose}
+            className="inline-flex size-11 items-center justify-center border border-steel text-bone"
+            aria-label="Close menu"
+          >
+            <CloseIcon className="size-5" />
+          </button>
+        </div>
       </div>
 
       <nav aria-label="Lanes" className="relative flex-1 px-5 pt-4 sm:px-8">
@@ -116,10 +138,10 @@ export function MobileMenu({ open, onClose, returnFocus }: Props) {
             <li key={l.id} className="mm-item border-b border-steel/60">
               <a
                 href={`/#${l.id}`}
-                onClick={laneLink(l.id, onClose)}
-                className="group flex items-baseline py-3.5"
+                onClick={laneLink(l.id, closeThen)}
+                className="group flex items-baseline py-[clamp(0.3rem,1.4svh,0.875rem)]"
               >
-                <span className="font-display text-[2.6rem] leading-none font-extrabold uppercase transition-colors group-hover:text-red sm:text-6xl">
+                <span className="font-display text-[clamp(1.6rem,5.2svh,2.6rem)] leading-none font-extrabold uppercase transition-colors group-hover:text-red sm:text-[clamp(1.6rem,6svh,3.75rem)]">
                   {l.label}
                 </span>
               </a>
@@ -128,10 +150,9 @@ export function MobileMenu({ open, onClose, returnFocus }: Props) {
         </ul>
       </nav>
 
-      <div className="relative flex flex-col gap-5 px-5 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8">
+      <div className="relative flex flex-col gap-[clamp(0.75rem,2svh,1.25rem)] px-5 pt-[clamp(1rem,3svh,2rem)] pb-[max(clamp(1rem,3.5svh,2rem),env(safe-area-inset-bottom))] sm:px-8">
         <div className="mm-item flex flex-wrap items-center gap-3">
           <OpenStatus />
-          <SoundToggle withLabel />
         </div>
         <div className="mm-item flex flex-wrap gap-x-6 gap-y-2 text-bone">
           <a href={telHref()} className="inline-flex items-center gap-2">

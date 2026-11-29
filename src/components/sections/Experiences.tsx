@@ -5,6 +5,7 @@ import { ShieldIcon } from "@/components/ui/icons";
 import { Reveal } from "@/components/ui/Reveal";
 import { EXPERIENCES } from "@/content/copy";
 import { INCLUDED, PACKAGES } from "@/content/packages";
+import { SwipeHint } from "@/components/ui/SwipeHint";
 import { PackageCard } from "./PackageCard";
 
 // Seasonal packages are switched on in content/packages.ts (active + window). The page is
@@ -14,7 +15,7 @@ const LIVE = PACKAGES.filter((p) => p.active);
 /** Lane 01: the four experiences as range tickets. */
 export function Experiences() {
   return (
-    <Reveal as="section" id="experiences" className="relative overflow-hidden bg-ink py-24 sm:py-32">
+    <Reveal as="section" id="experiences" className="relative overflow-hidden bg-ink py-16 sm:py-32">
       <TargetRings className="pointer-events-none absolute -top-[12%] -right-[30%] w-[85vw] max-w-none text-bone/[0.045]" />
       <LightStrips />
       <div className="relative mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-10">
@@ -53,7 +54,7 @@ export function Experiences() {
 
         {/* phones: swipeable row with a peek of the next ticket; desktop: 2 × 2 */}
         <div
-          className="-mx-5 mt-14 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-4 [scrollbar-width:none] sm:-mx-8 sm:px-8 lg:mx-0 lg:grid lg:grid-cols-2 lg:gap-8 lg:overflow-visible lg:px-0 lg:pb-0"
+          className="-mx-5 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-4 [scrollbar-width:none] sm:-mx-8 sm:px-8 lg:mx-0 lg:grid lg:grid-cols-2 lg:gap-8 lg:overflow-visible lg:px-0 lg:pb-0"
           tabIndex={0}
           aria-label="Experiences. Swipe for more on small screens."
         >
@@ -67,6 +68,7 @@ export function Experiences() {
             </div>
           ))}
         </div>
+        <SwipeHint count={LIVE.length} className="mt-2" />
 
         <p data-reveal="up" className="data mt-8 text-xs text-mute">
           {EXPERIENCES.duoNote} {EXPERIENCES.sessionNote}

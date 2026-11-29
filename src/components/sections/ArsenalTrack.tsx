@@ -6,6 +6,7 @@ import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import { READY_EVENT, isReady } from "@/components/shell/Preloader";
+import { SwipeHint } from "@/components/ui/SwipeHint";
 
 gsap.registerPlugin(DrawSVGPlugin, ScrollTrigger, useGSAP);
 
@@ -166,10 +167,11 @@ export function ArsenalTrack({ children, count }: { children: ReactNode; count: 
         ref={track}
         tabIndex={0}
         aria-label="The line-up. Swipe or scroll sideways."
-        className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-5 pb-6 [scrollbar-width:none] sm:px-8 lg:h-full lg:w-max lg:snap-none lg:gap-0 lg:overflow-visible lg:px-0 lg:pb-0"
+        className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-5 pb-2 [scrollbar-width:none] sm:px-8 lg:h-full lg:w-max lg:snap-none lg:gap-0 lg:overflow-visible lg:px-0 lg:pb-0"
       >
         {children}
       </div>
+      <SwipeHint count={count} className="mt-1 px-5 sm:px-8" />
 
       {/* HUD (desktop) */}
       <div

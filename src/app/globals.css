@@ -222,6 +222,22 @@ html[data-pl="done"] .preloader {
   }
 }
 
+/* "Swipe →" hint under phone carousels */
+@media (prefers-reduced-motion: no-preference) {
+  .swipe-arrow {
+    animation: swipe-drift 1.6s ease-in-out infinite;
+  }
+}
+@keyframes swipe-drift {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+}
+
 /* target game */
 .hole-punch {
   transform-origin: center;
