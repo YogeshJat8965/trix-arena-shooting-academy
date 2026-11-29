@@ -16,9 +16,10 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
  *     to centre and scales ~5×, the copy falls away, a scope vignette closes in, and the
  *     black bull fills the screen just as the next (dark) section arrives.
  *  3. Phones/tablets: the same zoom, but the target sits under the copy there, so the hero
- *     scrolls normally until the card is centred, holds a beat (room to shoot), then
- *     zooms. The hold uses CSS position: sticky, which the browser keeps perfectly still
- *     on touch scrolling (a JS pin can twitch at the start on phones).
+ *     scrolls normally until the card is centred (room to shoot), then a small flick
+ *     down snaps through the whole zoom to the next section (a flick up snaps back).
+ *     The hold uses CSS position: sticky, which the browser keeps perfectly still on
+ *     touch scrolling (a JS pin can twitch at the start on phones).
  * Reduced motion: everything static, no pin.
  */
 export function HeroMotion({ children }: { children: ReactNode }) {
@@ -126,13 +127,14 @@ export function HeroMotion({ children }: { children: ReactNode }) {
           }
           return y;
         };
-        const m = { stick: 0, dy: 0, run: 0, scale: 4 };
+        const m = { stick: 0, dy: 0, run: 0, carry: 0, scale: 4 };
         const measure = () => {
           const vh = window.innerHeight;
           const centre = offsetIn(cardEl) + cardEl.offsetHeight / 2;
           m.stick = Math.min(0, Math.round(vh / 2 - centre)); // sticks with the card centred
           m.dy = Math.max(0, vh / 2 - centre); // short screens: card already above centre
-          m.run = Math.round(vh * 0.9);
+          m.run = Math.round(vh * 0.7);
+          m.carry = Math.round(vh * 0.8); // after the zoom: bring the next section up too
           // black bull (radius ≈ 0.276 × card) grows to cover the screen's half-diagonal
           const cover = Math.hypot(window.innerWidth, vh) / 2 / (0.276 * cardEl.offsetWidth);
           m.scale = Math.min(7, Math.max(3, cover * 0.95));
@@ -148,42 +150,54 @@ export function HeroMotion({ children }: { children: ReactNode }) {
           scrollTrigger: {
             trigger: inner,
             start: () => `top ${m.stick}px`,
-            end: () => `+=${m.run}`,
+            end: () => `+=${m.run + m.carry}`,
             scrub: 0.5,
+            // a small flick is enough: once the zoom starts it finishes by itself (and
+            // scrolling back up returns to the target), so nobody has to scroll a screen
+            snap: {
+              snapTo: [0, 1],
+              directional: true,
+              delay: 0.02,
+              duration: { min: 0.4, max: 1.1 },
+              ease: "power2.inOut",
+              inertia: false,
+            },
             invalidateOnRefresh: true,
           },
         });
-        tl.to({}, { duration: 0.18 }) // hold: the target sits centred, ready to shoot
+        tl.to({}, { duration: 0.05 }) // the target sits centred, ready to shoot
           .fromTo(
             q('[data-hero="copy"]'),
             { y: 0, opacity: 1 },
             { ...from, y: -70, opacity: 0, ease: "power1.in", duration: 0.4 },
-            0.18,
+            0.05,
           )
           .fromTo(
             q('[data-hero="stage-ui"], [data-hero="facts"]'),
             { opacity: 1 },
             { ...from, opacity: 0, duration: 0.25 },
-            0.18,
+            0.05,
           )
           .fromTo(
             cardEl,
             { y: 0, scale: 1 },
             { ...from, y: () => m.dy, scale: () => m.scale, ease: "power2.in", duration: 1 },
-            0.18,
+            0.05,
           )
           .fromTo(
             q('[data-hero="bg"]'),
             { scale: 1, opacity: 1 },
             { ...from, scale: 1.2, opacity: 0.3, duration: 1 },
-            0.18,
+            0.05,
           )
           .fromTo(
             q('[data-hero="vignette"]'),
             { opacity: 0 },
             { ...from, opacity: 1, ease: "power2.in", duration: 1 },
-            0.18,
+            0.05,
           );
+        // the zoom (1.05 long) covers `run`; this empty stretch covers `carry` (0.8 / 0.7 vh)
+        tl.to({}, { duration: 1.05 * (0.8 / 0.7) });
         requestAnimationFrame(() => ScrollTrigger.refresh());
         return () => {
           ScrollTrigger.removeEventListener("refreshInit", measure);

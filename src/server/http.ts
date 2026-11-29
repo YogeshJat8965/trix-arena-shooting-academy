@@ -14,6 +14,22 @@ const STATUS: Record<BookingErrorCode, number> = {
 
 const NO_STORE = { "cache-control": "no-store" };
 
+/**
+ * A coarse, secret-free label for an unexpected failure, returned with the 500 so a
+ * misconfigured deploy can be diagnosed from the browser (details stay in the logs).
+ */
+function classify(err: unknown): string {
+  const e = err as { message?: string; code?: string; cause?: { code?: string; message?: string } };
+  const msg = `${e?.message ?? ""} ${e?.cause?.message ?? ""}`;
+  const code = e?.code ?? e?.cause?.code ?? "";
+  if (msg.includes("DATABASE_URL is not set")) return "db-not-configured";
+  if (code === "42P01" || /relation .* does not exist/.test(msg)) return "db-tables-missing";
+  if (code === "28P01" || /password authentication/.test(msg)) return "db-auth-failed";
+  if (["ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ECONNRESET"].includes(code) || /connect|timeout/i.test(msg))
+    return "db-unreachable";
+  return "unexpected";
+}
+
 /** Runs a handler; BookingErrors become { error: { code, message } } for the UI. */
 export async function respond(fn: () => Promise<unknown>) {
   try {
@@ -24,9 +40,10 @@ export async function respond(fn: () => Promise<unknown>) {
         { error: { code: err.code, message: err.message } },
         { status: STATUS[err.code], headers: NO_STORE },
       );
-    console.error("[booking api]", err);
+    const reason = classify(err);
+    console.error(`[booking api] ${reason}`, err);
     return Response.json(
-      { error: { code: "network", message: "Something went wrong on our side. Try again in a moment." } },
+      { error: { code: "network", message: "Something went wrong on our side. Try again in a moment.", reason } },
       { status: 500, headers: NO_STORE },
     );
   }

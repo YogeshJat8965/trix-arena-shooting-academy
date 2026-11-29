@@ -26,7 +26,7 @@ export function db(): Promise<DB> {
 export const MIGRATIONS = path.join(process.cwd(), "drizzle");
 
 async function connect(): Promise<DB> {
-  const { databaseUrl, local } = env();
+  const { databaseUrl, local, demo } = env();
 
   if (databaseUrl) {
     const [{ Pool }, { drizzle }] = await Promise.all([import("pg"), import("drizzle-orm/node-postgres")]);
@@ -42,7 +42,8 @@ async function connect(): Promise<DB> {
     import("drizzle-orm/pglite/migrator"),
   ]);
   // BOOKING_PGLITE_DIR=memory:// gives tests a throwaway database
-  const dir = process.env.BOOKING_PGLITE_DIR || path.join(process.cwd(), ".data", "pglite");
+  // demo deploys: in memory (serverless disks are read-only and nothing should be kept)
+  const dir = demo ? "memory://" : process.env.BOOKING_PGLITE_DIR || path.join(process.cwd(), ".data", "pglite");
   if (!dir.includes("://")) await mkdir(dir, { recursive: true });
   const client = new PGlite(dir);
   const pdb = drizzle(client, { schema });

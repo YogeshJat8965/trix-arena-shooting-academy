@@ -8,11 +8,21 @@ import "server-only";
  *   no Google keys   → calendar sync off
  *   no Resend key    → emails written to .data/outbox as HTML files  (local only)
  * "Local only" means `next dev`, or a production build started with BOOKING_LOCAL=1.
+ *
+ * Demo: a deploy with neither a database nor Razorpay keys (e.g. a first Vercel deploy
+ * shown to the client before anything is connected) runs the same way as local, with
+ * an in-memory database: dates and times show, the test checkout works, nothing is
+ * kept and no email is sent. Adding DATABASE_URL or Razorpay keys ends demo mode by
+ * itself; BOOKING_DEMO=0 turns it off explicitly.
  * Read per call (not cached) so tests can change it.
  */
 export function env() {
   const e = process.env;
-  const local = e.NODE_ENV !== "production" || e.BOOKING_LOCAL === "1";
+  const devLocal = e.NODE_ENV !== "production" || e.BOOKING_LOCAL === "1";
+  const databaseUrl = e.DATABASE_URL || e.NETLIFY_DATABASE_URL || "";
+  const hasRazorpay = Boolean(e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET);
+  const demo = !devLocal && !databaseUrl && !hasRazorpay && e.BOOKING_DEMO !== "0";
+  const local = devLocal || demo;
 
   const razorpay =
     e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET
@@ -43,8 +53,10 @@ export function env() {
 
   return {
     local,
+    /** Unconfigured deploy: in-memory database, test checkout, emails only logged. */
+    demo,
     /** Netlify DB (Neon) sets NETLIFY_DATABASE_URL; anything else sets DATABASE_URL. */
-    databaseUrl: e.DATABASE_URL || e.NETLIFY_DATABASE_URL || "",
+    databaseUrl,
     /** Public origin for links in emails. Vercel / Netlify provide their own. */
     siteUrl: (
       e.SITE_URL ||

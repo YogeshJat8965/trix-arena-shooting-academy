@@ -17,7 +17,7 @@ export type Email = {
  * written to .data/outbox/ as an .html file (open it in a browser to see it).
  */
 export async function sendEmail(mail: Email): Promise<void> {
-  const { resend, local } = env();
+  const { resend, local, demo } = env();
   const to = Array.isArray(mail.to) ? mail.to : [mail.to];
 
   if (resend) {
@@ -43,7 +43,7 @@ export async function sendEmail(mail: Email): Promise<void> {
     return;
   }
 
-  if (!local) {
+  if (!local || demo) {
     console.warn(`[email] RESEND_API_KEY not set; not sent: "${mail.subject}" → ${to.join(", ")}`);
     return;
   }
