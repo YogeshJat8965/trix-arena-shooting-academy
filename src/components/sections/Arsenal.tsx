@@ -74,16 +74,16 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
     <article
       data-panel
       // one gun per screen on desktop (the track snaps panel to panel)
-      className="relative flex w-[88vw] max-w-[680px] shrink-0 snap-center flex-col justify-center lg:h-full lg:w-screen lg:max-w-none"
+      className="relative flex w-full flex-col justify-center lg:h-full lg:w-screen lg:shrink-0"
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute top-[6%] right-4 font-stencil text-[28vw] leading-none font-extrabold text-transparent [-webkit-text-stroke:1px_rgb(236_232_225/0.07)] lg:top-[9%] lg:right-[max(2.5rem,calc((100vw-1440px)/2+2.5rem))] lg:text-[11vw]"
+        className="pointer-events-none absolute -top-2 right-2 font-stencil text-[20vw] leading-none font-extrabold text-transparent [-webkit-text-stroke:1px_rgb(236_232_225/0.07)] lg:top-[9%] lg:right-[max(2.5rem,calc((100vw-1440px)/2+2.5rem))] lg:text-[11vw]"
       >
         {pad(index + 1)}
       </span>
-      <div className="relative grid items-center gap-5 sm:gap-8 lg:mx-auto lg:w-full lg:max-w-[1440px] lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.65fr)] lg:gap-16 lg:px-10">
-        <div className="order-2 flex flex-col gap-3 sm:gap-4 lg:order-1">
+      <div className="relative grid items-center gap-4 sm:gap-8 lg:mx-auto lg:w-full lg:max-w-[1440px] lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.65fr)] lg:gap-16 lg:px-10">
+        <div className="order-2 flex flex-col gap-2 sm:gap-4 lg:order-1">
           <span className="eyebrow text-red">
             {main.role}{" "}
             <span className="text-mute">
@@ -92,19 +92,19 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
           </span>
           <div>
             <span className="eyebrow text-mute">{pair ? "Mouser · pick one" : main.maker}</span>
-            <h3 className="font-display mt-1.5 text-[clamp(2.4rem,4vw,4.25rem)] leading-[0.88] font-extrabold uppercase">
+            <h3 className="font-display mt-1 text-[clamp(2rem,4vw,4.25rem)] leading-[0.88] font-extrabold uppercase sm:mt-1.5">
               {pair ? ids.map((g) => GUNS[g].name).join(" or ") : main.name}
             </h3>
           </div>
           <p className="data text-xs text-mute">
             {main.kind} · {ids.flatMap((g) => GUNS[g].features).join(" · ")}
           </p>
-          <p className="max-w-sm text-sm text-bone/85 sm:text-base">{pair ? `${main.line}` : main.line}</p>
-          <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-2.5 border-t border-steel/60 pt-3 sm:mt-2 sm:gap-y-3 sm:pt-4">
+          <p className="hidden max-w-sm text-bone/85 sm:block">{pair ? `${main.line}` : main.line}</p>
+          <dl className="mt-1 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-steel/60 pt-3 sm:mt-2 sm:gap-y-3 sm:pt-4">
             {pellets.map((x) => (
               <div key={x.name}>
                 <dt className="eyebrow text-[0.65rem] text-mute">{x.name}</dt>
-                <dd className={`data mt-1 text-lg ${x.n ? "text-bone" : "text-steel"}`}>
+                <dd className={`data mt-0.5 text-base sm:mt-1 sm:text-lg ${x.n ? "text-bone" : "text-steel"}`}>
                   {x.n ? (
                     <>
                       {x.n} <span className="text-xs text-mute">pellets</span>
@@ -120,7 +120,7 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
 
         <div
           data-stage
-          className="blueprint-grid relative order-1 flex min-h-[30vh] flex-col items-center justify-center gap-10 border border-blue/10 px-6 py-14 sm:px-10 sm:py-16 lg:order-2 lg:min-h-[58vh] lg:flex-row lg:gap-6 lg:px-12"
+          className="blueprint-grid relative order-1 flex flex-col items-center justify-center gap-12 border border-blue/10 px-4 py-12 sm:min-h-[30vh] sm:px-10 sm:py-16 lg:order-2 lg:min-h-[58vh] lg:flex-row lg:gap-6 lg:px-12"
         >
           {ids.map((g, i) => (
             <div key={g} className={`flex w-full items-center justify-center ${pair ? "lg:w-1/2" : ""}`}>
@@ -129,10 +129,10 @@ function Panel({ slot, index, total }: { slot: GunId | readonly GunId[]; index: 
                   or
                 </span>
               )}
-              <GunFigure id={g} className={pair ? "w-[82%] lg:w-full" : "w-full"} />
+              <GunFigure id={g} className={pair ? "w-[80%] lg:w-full" : "w-full"} />
             </div>
           ))}
-          <span aria-hidden className="eyebrow absolute top-3 left-4 text-blue/60">
+          <span aria-hidden className="eyebrow absolute top-3 left-4 hidden text-blue/60 sm:inline">
             Spec sheet {pad(index + 1)}
           </span>
         </div>

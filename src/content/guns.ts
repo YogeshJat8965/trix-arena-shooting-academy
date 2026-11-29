@@ -81,7 +81,7 @@ export const GUNS: Record<GunId, Gun> = {
     features: ["Six-shot cylinder", "Revolver grip"],
     callouts: [
       { label: "Six-shot cylinder", x: 54, y: 22, lx: 46, ly: -14 },
-      { label: "Revolver grip", x: 88, y: 65, lx: 90, ly: 112 },
+      { label: "Revolver grip", x: 88, y: 65, lx: 80, ly: 112 },
     ],
   },
   px100: {
