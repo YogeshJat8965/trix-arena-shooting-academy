@@ -1,5 +1,5 @@
 // Applies ./drizzle migrations to DATABASE_URL (or NETLIFY_DATABASE_URL).
-// Runs in the deploy build before `next build`. Locally the PGlite database migrates itself.
+// Runs in the deploy build before `next build` (vercel.json). Locally PGlite migrates itself.
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";

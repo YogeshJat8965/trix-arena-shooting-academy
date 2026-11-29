@@ -171,10 +171,7 @@ export default function ContentReviewPage() {
           {(Object.keys(GUNS) as GunId[]).map((id) => {
             const g = GUNS[id];
             return (
-              <article
-                key={id}
-                className="grid items-center gap-6 border border-ink-3 p-5 lg:grid-cols-[2fr_280px]"
-              >
+              <article key={id} className="grid items-center gap-6 border border-ink-3 p-5 lg:grid-cols-[2fr_280px]">
                 <div className="blueprint-grid flex h-48 items-center justify-center bg-ink-0 p-6 text-blue">
                   <svg
                     viewBox={GUN_DRAWINGS[id].box.join(" ")}

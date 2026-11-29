@@ -101,4 +101,3 @@ export const GUNS: Record<GunId, Gun> = {
 
 /** Arsenal order on the page. PT92 and M1911 share one slot ("choose one"). */
 export const LINEUP: (GunId | ["pt92", "m1911"])[] = ["nx100", ["pt92", "m1911"], "harpy", "snr357", "px100"];
-

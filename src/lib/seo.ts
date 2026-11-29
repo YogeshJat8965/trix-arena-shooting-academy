@@ -3,9 +3,14 @@ import { SITE } from "@/content/site";
 
 /**
  * The public origin, for canonical URLs, Open Graph, the sitemap and structured data.
- * SITE_URL wins; Netlify provides URL at build time; localhost otherwise.
+ * SITE_URL wins; otherwise the host's own production URL (Vercel or Netlify); localhost last.
  */
-export const SITE_URL = (process.env.SITE_URL || process.env.URL || "http://localhost:3000").replace(/\/$/, "");
+const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+export const SITE_URL = (
+  process.env.SITE_URL ||
+  (vercelUrl ? `https://${vercelUrl}` : process.env.URL) ||
+  "http://localhost:3000"
+).replace(/\/$/, "");
 
 /** Pages for the sitemap (and the order search engines see them in). */
 export const PUBLIC_PAGES = ["/", "/book", "/about", "/terms", "/privacy", "/refund-policy"] as const;

@@ -45,8 +45,12 @@ export function env() {
     local,
     /** Netlify DB (Neon) sets NETLIFY_DATABASE_URL; anything else sets DATABASE_URL. */
     databaseUrl: e.DATABASE_URL || e.NETLIFY_DATABASE_URL || "",
-    /** Public origin for links in emails. Netlify provides URL. */
-    siteUrl: (e.SITE_URL || e.URL || "http://localhost:3000").replace(/\/$/, ""),
+    /** Public origin for links in emails. Vercel / Netlify provide their own. */
+    siteUrl: (
+      e.SITE_URL ||
+      (e.VERCEL_PROJECT_PRODUCTION_URL ? `https://${e.VERCEL_PROJECT_PRODUCTION_URL}` : e.URL) ||
+      "http://localhost:3000"
+    ).replace(/\/$/, ""),
     razorpay,
     /** Test checkout without a gateway: only when Razorpay isn't configured, and only locally. */
     mockPayments: !razorpay && local,
