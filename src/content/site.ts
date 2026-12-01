@@ -10,10 +10,10 @@ export const SITE = {
     "Supervised airgun and CO₂ shooting in Dhanori, Pune. Solo, couple and duo sessions from ₹1,999. Book your lane online.",
   area: "Dhanori, Pune",
   address: "Dhanori, Pune, Maharashtra", // TBC: full street address
-  hours: { open: "12:00", close: "21:00", label: "12 noon – 9 PM", days: "Every day" }, // TBC: weekly off
+  hours: { open: "12:00", close: "21:00", label: "12 noon – 9 PM", days: "Every day" }, // confirmed: no weekly off
   phone: { primary: "+91 87701 86261", secondary: "+91 92843 00678" },
-  whatsapp: "918770186261", // TBC: which number is on WhatsApp
-  email: "hello@trixarena.in", // TBC: real address + domain
+  whatsapp: "918770186261", // confirmed
+  email: "hello@trixarena.in", // forwards to the owner via ImprovMX
   mapsUrl: "https://www.google.com/maps/search/?api=1&query=Trix+Arena+Shooting+Academy+Dhanori+Pune", // TBC: exact pin
   instagram: "", // TBC
 } as const;

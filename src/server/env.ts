@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 export function env() {
   const e = process.env;
   const devLocal = e.NODE_ENV !== "production" || e.BOOKING_LOCAL === "1";
-  const databaseUrl = e.DATABASE_URL || e.NETLIFY_DATABASE_URL || "";
+  const databaseUrl = e.DATABASE_URL || e.NETLIFY_DB_URL || e.NETLIFY_DATABASE_URL || "";
   const hasRazorpay = Boolean(e.RAZORPAY_KEY_ID && e.RAZORPAY_KEY_SECRET);
   const demo = !devLocal && !databaseUrl && !hasRazorpay && e.BOOKING_DEMO !== "0";
   const local = devLocal || demo;
@@ -51,7 +51,10 @@ export function env() {
   // Direct UPI (no gateway): a fresh QR per booking, the visitor enters the UTR and the
   // owner verifies against their UPI app. Used when Razorpay isn't configured.
   const upiId = (e.UPI_ID ?? "").trim();
-  const upi = /^[\w.-]{2,}@[a-z][\w.-]*$/i.test(upiId) ? { id: upiId, name: e.UPI_NAME?.trim() || "Trix Arena" } : null;
+  const upiMc = (e.UPI_MCC ?? "").trim();
+  const upi = /^[\w.-]{2,}@[a-z][\w.-]*$/i.test(upiId)
+    ? { id: upiId, name: e.UPI_NAME?.trim() || "Trix Arena", mc: /^\d{4}$/.test(upiMc) ? upiMc : undefined }
+    : null;
 
   const resend = e.RESEND_API_KEY
     ? { apiKey: e.RESEND_API_KEY, from: e.EMAIL_FROM || "Trix Arena <bookings@trixarena.in>" }
@@ -61,7 +64,7 @@ export function env() {
     local,
     /** Unconfigured deploy: in-memory database, test checkout, emails only logged. */
     demo,
-    /** Netlify DB (Neon) sets NETLIFY_DATABASE_URL; anything else sets DATABASE_URL. */
+    /** Netlify Database sets NETLIFY_DB_URL (older Neon extension: NETLIFY_DATABASE_URL); anything else sets DATABASE_URL. */
     databaseUrl,
     /** Public origin for links in emails. Vercel / Netlify provide their own. */
     siteUrl: (

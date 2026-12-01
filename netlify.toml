@@ -1,6 +1,6 @@
 # Netlify build. Next.js is detected automatically (Netlify's Next.js runtime).
 # The database tables are created/updated before every build (scripts/db-migrate.mjs;
-# it reads NETLIFY_DATABASE_URL, which Netlify DB sets, and skips if there's none).
+# it reads NETLIFY_DB_URL, which Netlify Database sets, and skips if there's none).
 [build]
   command = "npm run db:migrate && npm run build"
   publish = ".next"

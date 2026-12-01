@@ -12,13 +12,13 @@ export const BOOKING = {
   daysAhead: 14,
   /** Same-day bookings close this many minutes before the slot starts. */
   cutoffMinutes: 30,
-  /** Lanes per slot = bookings per slot. TBC with the client. */
+  /** Lanes per slot = bookings per slot. Confirmed by the client: 4. */
   lanes: 4,
   /** How long a lane is held while the visitor pays. */
   holdMinutes: 10,
   /** Direct UPI takes longer (switch apps, pay, come back, type the UTR). */
   upiHoldMinutes: 20,
-  /** Weekdays the range is closed, 0 = Sunday. TBC (none so far). */
+  /** Weekdays the range is closed, 0 = Sunday. Confirmed: open every day. */
   closedWeekdays: [] as number[],
 } as const;
 

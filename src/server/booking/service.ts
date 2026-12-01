@@ -280,10 +280,12 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
  * A UPI "pay" link (NPCI deep-link format) with the amount and the booking code as the
  * note. The QR on screen and the "Pay with UPI app" button are both this string.
  */
-export function upiUri(upi: { id: string; name: string }, amountPaise: number, code: string) {
+export function upiUri(upi: { id: string; name: string; mc?: string }, amountPaise: number, code: string) {
   const q = [
     ["pa", upi.id],
     ["pn", upi.name],
+    // merchant category code from a bank/merchant QR; some apps limit merchant VPAs without it
+    ...(upi.mc ? [["mc", upi.mc]] : []),
     ["am", (amountPaise / 100).toFixed(2)],
     ["cu", "INR"],
     ["tn", code],
