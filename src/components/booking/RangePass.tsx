@@ -7,13 +7,18 @@ import { CrossedRifles } from "@/components/brand/CrossedRifles";
 import { ClockIcon, MapPinIcon, WhatsAppIcon } from "@/components/ui/icons";
 import { PACKAGES, formatINR, totalPellets } from "@/content/packages";
 import { SITE } from "@/content/site";
-import { mapsHref } from "@/lib/contact";
+import { mapsHref, whatsappHref } from "@/lib/contact";
 import { googleCalendarHref } from "@/lib/booking/links";
 import { dateLabel, timeRange } from "@/lib/booking/slots";
 import type { Booking } from "@/lib/booking/types";
 
-/** The confirmation ticket, plus what to do with it. */
-export function RangePass({ booking, demo = false }: { booking: Booking; demo?: boolean }) {
+/**
+ * The confirmation ticket, plus what to do with it. Direct UPI bookings arrive here as
+ * "pending" (lane held, the range still has to see the money): same pass, marked as such,
+ * with a one-tap WhatsApp to the range carrying the code and UTR.
+ */
+export function RangePass({ booking, demo = false, utr }: { booking: Booking; demo?: boolean; utr?: string }) {
+  const pending = booking.status === "pending";
   const ticket = useRef<HTMLDivElement>(null);
   const [qr, setQr] = useState<string>("");
   const [saving, setSaving] = useState(false);
@@ -71,12 +76,30 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
           </svg>
         </span>
         <div>
-          <p className="font-display text-3xl leading-none font-extrabold uppercase">Lane booked.</p>
+          <p className="font-display text-3xl leading-none font-extrabold uppercase">
+            {pending ? "Lane held for you." : "Lane booked."}
+          </p>
           <p className="mt-1 text-sm text-mute">
-            Confirmation sent to {booking.customer.email}.{demo && " Test booking: no money was taken."}
+            {pending
+              ? `The range is checking your UPI payment. You'll get the confirmation at ${booking.customer.email}, usually within the hour (12 noon – 9 PM).`
+              : `Confirmation sent to ${booking.customer.email}.`}
+            {demo && " Test booking: no money was taken."}
           </p>
         </div>
       </div>
+
+      {pending && (
+        <a
+          href={whatsappHref(
+            `Hi Trix Arena, I've paid ${formatINR(booking.amount)} by UPI for booking ${booking.code} (${pkg.name}, ${when}).${utr ? ` UTR: ${utr}` : ""}`,
+          )}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-center gap-2 bg-[#25d366] px-5 py-3.5 font-sans text-[0.95rem] font-semibold tracking-[0.04em] text-ink uppercase"
+        >
+          <WhatsAppIcon className="size-5" /> Send payment details on WhatsApp
+        </a>
+      )}
 
       {/* the ticket (also what the PNG download captures) */}
       <div
@@ -125,8 +148,11 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
                 </dd>
               </div>
               <div>
-                <dt className="eyebrow text-[0.6rem] text-paper-mute">Paid</dt>
-                <dd className="data mt-0.5 text-[0.8rem]">{formatINR(booking.amount)}</dd>
+                <dt className="eyebrow text-[0.6rem] text-paper-mute">{pending ? "Paid · UPI" : "Paid"}</dt>
+                <dd className="data mt-0.5 text-[0.8rem]">
+                  {formatINR(booking.amount)}
+                  {pending && <span className="block text-[0.65rem] text-red-deep uppercase">Being verified</span>}
+                </dd>
               </div>
               <div className="col-span-2">
                 <dt className="eyebrow text-[0.6rem] text-paper-mute">Where</dt>

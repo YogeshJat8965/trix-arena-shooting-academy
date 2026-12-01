@@ -16,6 +16,8 @@ export const BOOKING = {
   lanes: 4,
   /** How long a lane is held while the visitor pays. */
   holdMinutes: 10,
+  /** Direct UPI takes longer (switch apps, pay, come back, type the UTR). */
+  upiHoldMinutes: 20,
   /** Weekdays the range is closed, 0 = Sunday. TBC (none so far). */
   closedWeekdays: [] as number[],
 } as const;

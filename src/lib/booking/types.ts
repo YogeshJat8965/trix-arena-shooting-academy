@@ -40,8 +40,21 @@ export type HoldResponse = {
   /** In paise (Razorpay's unit). */
   amount: number;
   currency: "INR";
-  payment: { provider: "mock" | "razorpay"; orderId: string; keyId?: string };
+  payment:
+    | { provider: "mock" | "razorpay"; orderId: string; keyId?: string }
+    | {
+        provider: "upi";
+        orderId: string;
+        /** Booking code, also the payment note, e.g. "TRX-4K7Q". */
+        code: string;
+        /** upi://pay?… with amount and note filled in: the QR and the "Pay with UPI app" button. */
+        uri: string;
+        payeeName: string;
+      };
 };
+
+/** Direct UPI: the visitor paid and tells us the UPI reference. */
+export type UtrRequest = { bookingId: string; utr: string };
 
 export type ConfirmRequest = {
   bookingId: string;
@@ -52,7 +65,8 @@ export type Booking = {
   id: string;
   /** Short human code printed on the Range Pass, e.g. "TRX-4K7Q". */
   code: string;
-  status: "confirmed";
+  /** "pending": paid by direct UPI, waiting for the owner to see the money arrive. */
+  status: "confirmed" | "pending";
   packageId: string;
   date: string;
   start: string;

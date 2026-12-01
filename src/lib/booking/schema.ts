@@ -55,5 +55,21 @@ export const confirmRequestSchema = z.object({
   }),
 });
 
+/** POST /api/booking/utr: the 12-digit UPI reference ("UPI Ref No." / UTR) of the payment. */
+export const utrRequestSchema = z.object({
+  bookingId: z.string().min(8).max(64),
+  utr: z
+    .string()
+    .transform((s) => s.replace(/\s+/g, ""))
+    .pipe(z.string().regex(/^\d{12}$/, "The UPI reference (UTR) is 12 digits. Find it in your UPI app's payment details.")),
+});
+
+/** POST /api/owner/action */
+export const ownerActionSchema = z.object({
+  key: z.string().min(1).max(128),
+  bookingId: z.string().min(8).max(64),
+  action: z.enum(["verify", "reject"]),
+});
+
 /** POST /api/booking/release */
 export const releaseRequestSchema = z.object({ bookingId: z.string().min(8).max(64) });

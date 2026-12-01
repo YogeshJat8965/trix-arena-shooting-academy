@@ -10,14 +10,20 @@ const tz = { withTimezone: true } as const;
  *   held ──paid──▶ confirmed ──owner deletes event──▶ cancelled
  *     │
  *     ├─back / closed──▶ released
- *     └─paid after the hold, lane gone──▶ conflict (auto-refund)
+ *     ├─paid after the hold, lane gone──▶ conflict (auto-refund)
+ *     └─UPI: UTR entered──▶ pending ──owner verifies──▶ confirmed
+ *                                    └─owner rejects──▶ rejected
+ * (A UPI hold that expired without a UTR can still be verified by the owner, from the
+ * booking code in the payment note, if a lane is free.)
  */
 export const bookings = pgTable(
   "bookings",
   {
     id: text("id").primaryKey(),
     code: text("code").notNull().unique(),
-    status: text("status", { enum: ["held", "confirmed", "released", "conflict", "cancelled"] }).notNull(),
+    status: text("status", {
+      enum: ["held", "pending", "confirmed", "released", "conflict", "cancelled", "rejected"],
+    }).notNull(),
 
     packageId: text("package_id").notNull(),
     people: integer("people").notNull(),
@@ -36,10 +42,13 @@ export const bookings = pgTable(
     redName: text("red_name"),
 
     holdExpiresAt: timestamp("hold_expires_at", tz).notNull(),
-    provider: text("provider", { enum: ["mock", "razorpay"] }).notNull(),
+    provider: text("provider", { enum: ["mock", "razorpay", "upi"] }).notNull(),
     orderId: text("order_id").unique(),
     paymentId: text("payment_id"),
     refundId: text("refund_id"),
+    /** UPI: the 12-digit UPI reference (UTR) the visitor entered, and when. */
+    utr: text("utr").unique(),
+    utrAt: timestamp("utr_at", tz),
 
     /** Side effects, done once each (see effects.ts). */
     calendarEventId: text("calendar_event_id"),

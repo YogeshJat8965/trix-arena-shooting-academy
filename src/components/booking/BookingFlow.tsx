@@ -85,6 +85,8 @@ export function BookingFlow({
   const [hold, setHold] = useState<HoldResponse | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [checkout, setCheckout] = useState(false);
+  const [utr, setUtr] = useState("");
+  const [utrError, setUtrError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -126,13 +128,19 @@ export function BookingFlow({
   };
 
   const onExpire = useCallback(() => {
+    // direct UPI: they may already have paid in their app, so stay put; the server still
+    // takes the UTR after the hold if a lane is free
+    if (hold?.payment.provider === "upi") {
+      setNotice("Your hold time is up. Already paid? Enter the UTR anyway: if a lane is still free, it's yours.");
+      return;
+    }
     setCheckout(false);
     setNotice("Your 10-minute hold ran out, so the lane went back on the board. Pick a time again.");
     setStart(undefined);
     setDays(null);
     setHold(null);
     setStep("slot");
-  }, []);
+  }, [hold?.payment.provider]);
 
   const next = async () => {
     setNotice(null);
@@ -154,6 +162,8 @@ export function BookingFlow({
         void _c;
         const h = await bookingApi.hold({ packageId: pkg.id, date, start, customer, consent: true });
         setHold(h);
+        setUtr("");
+        setUtrError(undefined);
         setStep("pay");
       } catch (err) {
         toSlot(err instanceof BookingError ? err.message : "Something went wrong. Try again.");
@@ -161,7 +171,8 @@ export function BookingFlow({
         setBusy(false);
       }
     } else if (step === "pay" && hold) {
-      if (hold.payment.provider === "razorpay") void payWithRazorpay();
+      if (hold.payment.provider === "upi") void submitUtr();
+      else if (hold.payment.provider === "razorpay") void payWithRazorpay();
       else setCheckout(true);
     }
   };
@@ -196,6 +207,28 @@ export function BookingFlow({
           err instanceof BookingError && err.code !== "network"
             ? err.message
             : "We couldn't confirm the payment yet. Don't pay again: if money left your account, your lane is confirmed by email within a few minutes.",
+        );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Direct UPI: send the UPI reference; the lane is theirs, the owner confirms the money. */
+  const submitUtr = async () => {
+    if (!hold) return;
+    setBusy(true);
+    setUtrError(undefined);
+    try {
+      const b = await bookingApi.utr({ bookingId: hold.bookingId, utr });
+      setBooking(b);
+      setStep("done");
+      sfx("bell", { gain: 0.5 });
+    } catch (err) {
+      if (err instanceof BookingError && err.code === "refunded") toSlot(err.message);
+      else if (err instanceof BookingError && err.code === "invalid") setUtrError(err.message);
+      else
+        setNotice(
+          "We couldn't send that just now. Don't pay again: try once more, or WhatsApp us your UTR and booking code.",
         );
     } finally {
       setBusy(false);
@@ -256,16 +289,21 @@ export function BookingFlow({
     ((step === "experience" && !!packageId) ||
       (step === "slot" && !!date && !!start) ||
       step === "details" ||
-      (step === "pay" && !!hold));
+      (step === "pay" && !!hold && (hold.payment.provider !== "upi" || /^\d{12}$/.test(utr.replace(/\s+/g, "")))));
   const cta =
     step === "pay" && pkg
-      ? `Pay ${formatINR(pkg.price)}`
+      ? hold?.payment.provider === "upi"
+        ? busy
+          ? "Sending…"
+          : "I've paid · Confirm"
+        : `Pay ${formatINR(pkg.price)}`
       : step === "details"
         ? busy
           ? "Holding your lane…"
           : "Hold lane & review"
         : "Continue";
-  const title = step === "done" ? "You're booked" : STEPS[stepIndex].title;
+  const title =
+    step === "done" ? (booking?.status === "pending" ? "Booking received" : "You're booked") : STEPS[stepIndex].title;
   const summary = [pkg?.name, date && dateLabel(date).short, start && timeLabel(start)].filter(Boolean).join(" · ");
 
   return (
@@ -351,12 +389,23 @@ export function BookingFlow({
             details={details}
             expiresAt={hold.holdExpiresAt}
             onExpire={onExpire}
+            upi={hold.payment.provider === "upi" ? hold.payment : undefined}
+            utr={utr}
+            utrError={utrError}
+            onUtr={(v) => {
+              setUtr(v);
+              setUtrError(undefined);
+            }}
           />
         )}
         {step === "done" && booking && (
           <RangePass
             booking={booking}
-            demo={hold?.payment.provider === "mock" || !!hold?.payment.keyId?.startsWith("rzp_test_")}
+            demo={
+              hold?.payment.provider === "mock" ||
+              (hold?.payment.provider === "razorpay" && !!hold.payment.keyId?.startsWith("rzp_test_"))
+            }
+            utr={hold?.payment.provider === "upi" ? utr.replace(/\s+/g, "") : undefined}
           />
         )}
       </div>

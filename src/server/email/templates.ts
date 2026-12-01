@@ -241,7 +241,7 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
   };
 }
 
-export function ownerConflictEmail(v: BookingView, to: string[], refundId: string | null): Email {
+export function ownerConflictEmail(v: BookingView, to: string[], refundId: string | null, upi = false): Email {
   const { b, pkg } = v;
   const body = `
 <tr><td style="background:${C.paper};padding:24px;">
@@ -251,7 +251,9 @@ export function ownerConflictEmail(v: BookingView, to: string[], refundId: strin
   ${
     refundId
       ? `A full refund (${esc(v.amount)}, ${esc(refundId)}) was started automatically. Nothing to do.`
-      : `The automatic refund didn't go through. Please refund ${esc(v.amount)} for payment <strong>${esc(b.paymentId ?? "")}</strong> from the Razorpay dashboard.`
+      : upi
+        ? `It was a direct UPI payment (UTR <strong>${esc(b.utr ?? "")}</strong>). Check it arrived, then call the customer: move them to another time, or send the ${esc(v.amount)} back from your UPI app.`
+        : `The automatic refund didn't go through. Please refund ${esc(v.amount)} for payment <strong>${esc(b.paymentId ?? "")}</strong> from the Razorpay dashboard.`
   }</p>
   <p style="margin:12px 0 0;font:14px/1.6 ${SANS};color:${C.mute};">Customer: ${esc(formatPhone(b.phone))} · ${esc(b.email)}</p>
 </td></tr>`;
@@ -260,7 +262,59 @@ export function ownerConflictEmail(v: BookingView, to: string[], refundId: strin
     subject: `${v.test ? "[TEST] " : ""}${refundId ? "Refunded" : "REFUND NEEDED"}: late payment ${b.code} · ${v.amount}`,
     html: layout(v, `Late payment for ${v.whenShort}`, body),
     text: `${b.name} paid ${v.amount} for ${pkg.name} (${v.whenLong}) after the hold ended; slot was full. ${
-      refundId ? `Refund ${refundId} started.` : `Refund payment ${b.paymentId} from the Razorpay dashboard.`
+      refundId
+        ? `Refund ${refundId} started.`
+        : upi
+          ? `Direct UPI, UTR ${b.utr}: call them to move the slot or send the money back.`
+          : `Refund payment ${b.paymentId} from the Razorpay dashboard.`
     }`,
+  };
+}
+
+// ------------------------------------------------------------------ direct UPI
+
+/** Owner: a visitor says they paid by UPI. Check the app, then verify on the owner page. */
+export function ownerUpiCheckEmail(v: BookingView, to: string[], ownerUrl: string): Email {
+  const { b, pkg } = v;
+  const phone = formatPhone(b.phone);
+  const body = `
+<tr><td style="background:${C.paper};padding:24px;">
+  <div style="font:700 10px/1 ${MONO};letter-spacing:2px;text-transform:uppercase;color:${C.redDeep};">Check your UPI app</div>
+  <div style="margin-top:8px;font:800 28px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">${esc(v.amount)} from ${esc(b.name)}?</div>
+  <p style="margin:10px 0 0;font:14px/1.6 ${SANS};color:${C.mute};">They say they've paid for this booking. The lane is held for them. Look in your UPI app for this payment, then verify it (or reject it if it never arrived).</p>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
+    ${row("Amount", `<strong>${esc(v.amount)}</strong>`)}
+    ${row("Note", `<strong>${esc(b.code)}</strong>`)}
+    ${row("UTR", `<strong>${esc(b.utr ?? "")}</strong>`)}
+    ${row("When", esc(v.whenLong))}
+    ${row("Package", esc(pkg.name))}
+    ${row("Name", esc(b.name))}
+    ${row("Phone", `<a href="tel:+91${b.phone}" style="color:${C.paperInk};">${esc(phone)}</a> · <a href="https://wa.me/91${b.phone}" style="color:${C.paperInk};">WhatsApp</a>`)}
+  </table>
+  <div style="margin-top:18px;">${ownerUrl ? button(ownerUrl, "Open payments to verify", true) : ""}</div>
+</td></tr>`;
+  return {
+    to,
+    subject: `Verify UPI ${v.amount} · ${b.code} · ${b.name} · ${v.whenShort}`,
+    html: layout(v, `UTR ${b.utr} · ${v.amount} · ${b.code}`, body),
+    text: `Check your UPI app for ${v.amount} (note ${b.code}, UTR ${b.utr}) from ${b.name} ${phone}, for ${pkg.name} on ${v.whenLong}. Verify or reject: ${ownerUrl}`,
+  };
+}
+
+/** Customer: the owner couldn't find their UPI payment, so the booking was let go. */
+export function upiRejectedEmail(v: BookingView): Email {
+  const { b, pkg } = v;
+  const body = `
+<tr><td style="background:${C.paper};padding:28px 24px;">
+  <div style="font:800 30px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">We couldn't find your payment.</div>
+  <p style="margin:14px 0 0;font:15px/1.6 ${SANS};color:${C.mute};">Your booking <strong>${esc(b.code)}</strong> for ${esc(pkg.name)} on ${esc(v.whenLong)} wasn't confirmed: no UPI payment of ${esc(v.amount)} with that reference reached us. If money did leave your account, WhatsApp us the payment screenshot and we'll sort it out straight away.</p>
+  <div style="margin-top:18px;">${button(whatsappHref(`Hi Trix Arena, about my booking ${b.code} (UTR ${b.utr ?? ""})`), "WhatsApp us", true)}${button(v.bookUrl, "Book again", false)}</div>
+</td></tr>`;
+  return {
+    to: b.email,
+    subject: `Booking ${b.code} not confirmed: payment not found · Trix Arena`,
+    html: layout(v, `We couldn't find your UPI payment for ${b.code}`, body),
+    text: `Your booking ${b.code} (${pkg.name}, ${v.whenLong}) wasn't confirmed: we couldn't find a UPI payment of ${v.amount} with that reference. If money left your account, WhatsApp us: ${whatsappHref(`About my booking ${b.code}`)}`,
+    replyTo: SITE.email,
   };
 }

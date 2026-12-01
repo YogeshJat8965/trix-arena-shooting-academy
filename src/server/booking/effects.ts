@@ -5,7 +5,15 @@ import { createBookingEvent } from "../calendar";
 import { db } from "../db";
 import { bookings, type NewBookingRow } from "../db/schema";
 import { sendEmail } from "../email/send";
-import { bookingView, confirmationEmail, ownerAlertEmail, ownerConflictEmail, refundEmail } from "../email/templates";
+import {
+  bookingView,
+  confirmationEmail,
+  ownerAlertEmail,
+  ownerConflictEmail,
+  ownerUpiCheckEmail,
+  refundEmail,
+  upiRejectedEmail,
+} from "../email/templates";
 import { env } from "../env";
 import { refundPayment } from "../razorpay";
 
@@ -13,6 +21,8 @@ import { refundPayment } from "../razorpay";
  * What happens after a booking settles, each step at most once:
  *   confirmed → calendar event, customer email (+ .ics), owner alert
  *   conflict  → refund, customer "refunded" email, owner alert
+ *   pending   → owner "check your UPI app" alert (direct UPI)
+ *   rejected  → customer "we couldn't find your payment" email (direct UPI)
  * A short lock on the row stops the browser callback and the webhook doing it twice.
  * Each step records its own success, so a failed step is retried by the sweep
  * (runPendingEffects) without repeating the ones that worked.
@@ -68,6 +78,18 @@ export async function runEffects(id: string) {
         );
     }
 
+    if (row.status === "pending" && !row.ownerEmailedAt) {
+      const ownerUrl = cfg.ownerKey ? `${cfg.siteUrl}/owner/${cfg.ownerKey}` : "";
+      steps.push(
+        (owners.length ? sendEmail(ownerUpiCheckEmail(v, owners, ownerUrl)) : Promise.resolve()).then(
+          () => (patch.ownerEmailedAt = new Date()),
+        ),
+      );
+    }
+
+    if (row.status === "rejected" && !row.customerEmailedAt)
+      steps.push(sendEmail(upiRejectedEmail(v)).then(() => (patch.customerEmailedAt = new Date())));
+
     if (row.status === "conflict") {
       let refundId = row.refundId;
       if (!refundId && row.provider === "mock") refundId = patch.refundId = `rfnd_mock_${row.code.slice(4)}`;
@@ -86,9 +108,10 @@ export async function runEffects(id: string) {
         steps.push(sendEmail(refundEmail(v, !!refundId)).then(() => (patch.customerEmailedAt = new Date())));
       if (!row.ownerEmailedAt)
         steps.push(
-          (owners.length ? sendEmail(ownerConflictEmail(v, owners, refundId)) : Promise.resolve()).then(
-            () => (patch.ownerEmailedAt = new Date()),
-          ),
+          (owners.length
+            ? sendEmail(ownerConflictEmail(v, owners, refundId, row.provider === "upi"))
+            : Promise.resolve()
+          ).then(() => (patch.ownerEmailedAt = new Date())),
         );
     }
 
@@ -115,11 +138,11 @@ export async function runPendingEffects(now = new Date()) {
     .from(bookings)
     .where(
       and(
-        inArray(bookings.status, ["confirmed", "conflict"]),
+        inArray(bookings.status, ["confirmed", "conflict", "pending", "rejected"]),
         gt(bookings.createdAt, new Date(now.getTime() - 2 * 86_400_000)),
         or(
-          isNull(bookings.customerEmailedAt),
-          isNull(bookings.ownerEmailedAt),
+          and(inArray(bookings.status, ["confirmed", "conflict", "rejected"]), isNull(bookings.customerEmailedAt)),
+          and(inArray(bookings.status, ["confirmed", "conflict", "pending"]), isNull(bookings.ownerEmailedAt)),
           cfg.google ? and(eq(bookings.status, "confirmed"), isNull(bookings.calendarEventId)) : sql`false`,
           and(eq(bookings.status, "conflict"), eq(bookings.provider, "razorpay"), isNull(bookings.refundId)),
         ),

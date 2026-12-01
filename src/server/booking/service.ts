@@ -1,11 +1,17 @@
 import "server-only";
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, gt, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
-import { activePackages } from "@/content/packages";
+import { PACKAGES, activePackages } from "@/content/packages";
 import { EMPTY_CALENDAR, dayAvailability, isDayClosed, lanesTaken, type CalendarState } from "@/lib/booking/capacity";
 import { parseCalendar, type BookingEventPosition } from "@/lib/booking/calendar-rules";
 import { BOOKING, BOOKINGS_ENABLED } from "@/lib/booking/config";
-import { confirmRequestSchema, holdRequestSchema, releaseRequestSchema } from "@/lib/booking/schema";
+import {
+  confirmRequestSchema,
+  holdRequestSchema,
+  ownerActionSchema,
+  releaseRequestSchema,
+  utrRequestSchema,
+} from "@/lib/booking/schema";
 import { bookingDays, isBookable, slotEnd, slotStarts } from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
 import { getEvent, listEvents } from "../calendar";
@@ -23,9 +29,10 @@ import { runEffects, runPendingEffects } from "./effects";
  *    people racing for the last lane can't both get it.
  *  - Confirming is idempotent: the browser callback and the Razorpay webhook may both
  *    arrive; the first one wins and runs the side effects (emails, calendar) once.
+ *  - Direct UPI has no gateway to ask, so the visitor's UTR makes the booking "pending"
+ *    (the lane is theirs) and the owner confirms it after seeing the money arrive.
  */
 
-const HOLD_MS = BOOKING.holdMinutes * 60_000;
 /** A payment landing just after the visitor's timer (slow UPI) still gets its lane. */
 export const GRACE_MS = 3 * 60_000;
 const MAX_HOLDS_PER_VISITOR = 3;
@@ -35,7 +42,7 @@ type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 /** Rows occupying a lane at `now`. */
 const active = (now: Date) =>
   or(
-    eq(bookings.status, "confirmed"),
+    inArray(bookings.status, ["confirmed", "pending"]),
     and(eq(bookings.status, "held"), gt(bookings.holdExpiresAt, new Date(now.getTime() - GRACE_MS))),
   );
 
@@ -51,7 +58,7 @@ function toPublic(r: BookingRow): Booking {
   return {
     id: r.id,
     code: r.code,
-    status: "confirmed",
+    status: r.status === "pending" ? "pending" : "confirmed",
     packageId: r.packageId,
     date: r.date,
     start: r.start,
@@ -163,7 +170,7 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
   const now = ctx.now ?? new Date();
   const cfg = env();
   if (!BOOKINGS_ENABLED) throw new BookingError("closed", "Online booking is paused. Call or WhatsApp us to book.");
-  if (!cfg.razorpay && !cfg.mockPayments)
+  if (!cfg.razorpay && !cfg.upi && !cfg.mockPayments)
     throw new BookingError("closed", "Online payment isn't switched on yet. Call or WhatsApp us to book.");
 
   const parsed = holdRequestSchema.safeParse(input);
@@ -192,7 +199,8 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       throw new BookingError("too_many", "You already have lanes on hold. Finish paying for one, or wait 10 minutes.");
   }
 
-  const provider = cfg.razorpay ? "razorpay" : "mock";
+  const provider = cfg.razorpay ? "razorpay" : cfg.upi ? "upi" : "mock";
+  const holdMs = (provider === "upi" ? BOOKING.upiHoldMinutes : BOOKING.holdMinutes) * 60_000;
   const row = await d.transaction(async (tx) => {
     await lockDay(tx, req.date);
     const taken = await tx
@@ -220,7 +228,7 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
           email: req.customer.email.toLowerCase(),
           blueName: req.customer.blueName || null,
           redName: req.customer.redName || null,
-          holdExpiresAt: new Date(now.getTime() + HOLD_MS),
+          holdExpiresAt: new Date(now.getTime() + holdMs),
           provider,
           ipHash,
           createdAt: now,
@@ -246,6 +254,14 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       await d.update(bookings).set({ status: "released" }).where(eq(bookings.id, row.id));
       throw new BookingError("payment_failed", "Couldn't start the payment. Try again in a moment.");
     }
+  } else if (cfg.upi) {
+    payment = {
+      provider: "upi",
+      orderId: `upi_${row.code}`,
+      code: row.code,
+      uri: upiUri(cfg.upi, row.amount, row.code),
+      payeeName: cfg.upi.name,
+    };
   } else {
     payment = { provider: "mock", orderId: `order_mock_${row.id.replace(/-/g, "").slice(0, 14)}` };
   }
@@ -258,6 +274,23 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
     currency: "INR",
     payment,
   };
+}
+
+/**
+ * A UPI "pay" link (NPCI deep-link format) with the amount and the booking code as the
+ * note. The QR on screen and the "Pay with UPI app" button are both this string.
+ */
+export function upiUri(upi: { id: string; name: string }, amountPaise: number, code: string) {
+  const q = [
+    ["pa", upi.id],
+    ["pn", upi.name],
+    ["am", (amountPaise / 100).toFixed(2)],
+    ["cu", "INR"],
+    ["tn", code],
+  ]
+    .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%40/g, "@")}`) // some UPI apps want a literal @
+    .join("&");
+  return `upi://pay?${q}`;
 }
 
 // ------------------------------------------------------------------ confirm
@@ -360,6 +393,202 @@ export async function razorpayWebhook(rawBody: string, signature: string | null,
   }
   const done = await finalize(row.id, p.id, now);
   return { code: done.code, status: done.status };
+}
+
+// ------------------------------------------------------------------ direct UPI
+
+/** Is there a lane for this row at its slot, not counting the row itself? */
+async function laneFreeFor(tx: Tx, row: BookingRow, now: Date, calendar: CalendarState) {
+  const others = await tx
+    .select({ start: bookings.start, end: bookings.end })
+    .from(bookings)
+    .where(and(eq(bookings.date, row.date), ne(bookings.id, row.id), active(now)));
+  return !isDayClosed(row.date, calendar) && lanesTaken(row.start, others, calendar.blocks[row.date]) < BOOKING.lanes;
+}
+
+const isUniqueViolation = (err: unknown) =>
+  (err as { code?: string; cause?: { code?: string } })?.code === "23505" ||
+  (err as { cause?: { code?: string } })?.cause?.code === "23505";
+
+/**
+ * The visitor paid by UPI and entered the UTR. Inside the hold the lane becomes theirs
+ * ("pending" until the owner sees the money). After the hold it's theirs only if a lane
+ * is still free; if not, the booking is marked for a refund and both sides are told.
+ */
+export async function submitUtr(input: unknown, now = new Date()): Promise<Booking> {
+  const parsed = utrRequestSchema.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Check the UPI reference and try again.");
+  const { bookingId, utr } = parsed.data;
+
+  const d = await db();
+  const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
+  if (!before || before.provider !== "upi") throw invalid("We couldn't find that booking.");
+  if (before.status === "pending" || before.status === "confirmed") {
+    if (before.utr === utr) return toPublic(before);
+    throw invalid("This booking already has a payment reference. WhatsApp us if something's wrong.");
+  }
+  if (before.status !== "held" && before.status !== "released")
+    throw invalid("This booking was cancelled. Don't pay again: WhatsApp us your UPI reference.");
+
+  const [dupe] = await d
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(and(eq(bookings.utr, utr), ne(bookings.id, bookingId)));
+  if (dupe) throw invalid("That UPI reference is already used for another booking. Check the number, or WhatsApp us.");
+
+  const inTime = before.status === "held" && before.holdExpiresAt.getTime() + GRACE_MS > now.getTime();
+  const calendar = inTime ? EMPTY_CALENDAR : await calendarFor(before.date, before.date, 0);
+
+  let row: BookingRow;
+  try {
+    row = await d.transaction(async (tx) => {
+      await lockDay(tx, before.date);
+      const [cur] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for("update");
+      if (cur.status !== "held" && cur.status !== "released") return cur;
+      const ok = inTime || (await laneFreeFor(tx, cur, now, calendar));
+      const [updated] = await tx
+        .update(bookings)
+        .set({ status: ok ? "pending" : "conflict", utr, utrAt: now, paymentId: `UPI ${utr}` })
+        .where(eq(bookings.id, bookingId))
+        .returning();
+      return updated;
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw invalid("That UPI reference is already used for another booking.");
+    throw err;
+  }
+
+  await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
+  if (row.status === "conflict")
+    throw new BookingError(
+      "refunded",
+      "Your hold ran out and that lane went to someone else. Don't pay again: the range will call you to move you to another time or refund you.",
+    );
+  if (row.status !== "pending" && row.status !== "confirmed") throw invalid("This booking was cancelled.");
+  return toPublic(row);
+}
+
+// ------------------------------------------------------------------ owner (UPI checks)
+
+function assertOwner(key: string) {
+  const want = env().ownerKey;
+  const a = Buffer.from(key);
+  const b = Buffer.from(want);
+  if (!want || a.length !== b.length || !timingSafeEqual(a, b)) throw new BookingError("invalid", "Not found.");
+}
+
+export type OwnerBooking = {
+  id: string;
+  code: string;
+  /** pending: UTR entered, check and verify · unpaid: no UTR (hold may have run out) · rest: done */
+  state: "pending" | "unpaid" | "late" | "confirmed" | "rejected";
+  packageName: string;
+  amount: number;
+  date: string;
+  start: string;
+  name: string;
+  phone: string;
+  email: string;
+  utr: string | null;
+  createdAt: string;
+  holdOver: boolean;
+};
+
+/** The owner's list: what needs checking, recent unpaid holds (findable by code), recent decisions. */
+export async function ownerBookings(key: string, now = new Date()) {
+  assertOwner(key);
+  const d = await db();
+  const since = new Date(now.getTime() - 7 * 86_400_000);
+  const rows = await d
+    .select()
+    .from(bookings)
+    .where(and(eq(bookings.provider, "upi"), gt(bookings.createdAt, since)))
+    .orderBy(sql`${bookings.createdAt} desc`)
+    .limit(200);
+  const recentUnpaid = new Date(now.getTime() - 2 * 86_400_000);
+  const list: OwnerBooking[] = [];
+  for (const r of rows) {
+    const state: OwnerBooking["state"] | null =
+      r.status === "pending"
+        ? "pending"
+        : r.status === "conflict"
+          ? "late"
+          : r.status === "confirmed"
+            ? "confirmed"
+            : r.status === "rejected"
+              ? "rejected"
+              : (r.status === "held" || r.status === "released") && r.createdAt > recentUnpaid
+                ? "unpaid"
+                : null;
+    if (!state) continue;
+    const pkg = PACKAGES.find((p) => p.id === r.packageId);
+    list.push({
+      id: r.id,
+      code: r.code,
+      state,
+      packageName: pkg?.name ?? r.packageId,
+      amount: r.amount / 100,
+      date: r.date,
+      start: r.start,
+      name: r.name,
+      phone: r.phone,
+      email: r.email,
+      utr: r.utr,
+      createdAt: r.createdAt.toISOString(),
+      holdOver: r.status !== "held" || r.holdExpiresAt.getTime() + GRACE_MS < now.getTime(),
+    });
+  }
+  return list;
+}
+
+/**
+ * Owner checked their UPI app. Verify → confirmed (calendar + customer email). A hold
+ * that never got a UTR (found by the code in the payment note) or a late payment can
+ * be verified too, if a lane is free. Reject → the lane is freed and the customer told.
+ */
+export async function ownerAction(input: unknown, now = new Date()) {
+  const parsed = ownerActionSchema.safeParse(input);
+  if (!parsed.success) throw invalid("Bad request.");
+  const { key, bookingId, action } = parsed.data;
+  assertOwner(key);
+
+  const d = await db();
+  const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
+  if (!before || before.provider !== "upi") throw invalid("We couldn't find that booking.");
+  const open = ["pending", "held", "released", "conflict"];
+  if (!open.includes(before.status)) return { code: before.code, status: before.status };
+
+  const calendar = action === "verify" ? await calendarFor(before.date, before.date, 0) : EMPTY_CALENDAR;
+  const row = await d.transaction(async (tx) => {
+    await lockDay(tx, before.date);
+    const [cur] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for("update");
+    if (!open.includes(cur.status)) return cur;
+    if (action === "reject") {
+      const [r] = await tx.update(bookings).set({ status: "rejected" }).where(eq(bookings.id, cur.id)).returning();
+      return r;
+    }
+    const holdsLane =
+      cur.status === "pending" || (cur.status === "held" && cur.holdExpiresAt.getTime() + GRACE_MS > now.getTime());
+    if (!holdsLane && !(await laneFreeFor(tx, cur, now, calendar)))
+      throw new BookingError(
+        "slot_full",
+        "No lane is free at that time any more. Call the customer to pick another time, or refund them.",
+      );
+    const [r] = await tx
+      .update(bookings)
+      .set({
+        status: "confirmed",
+        confirmedAt: now,
+        paymentId: cur.paymentId ?? "UPI (verified by owner)",
+        ownerEmailedAt: cur.ownerEmailedAt ?? now, // the owner did this themselves
+      })
+      .where(eq(bookings.id, cur.id))
+      .returning();
+    return r;
+  });
+
+  await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
+  return { code: row.code, status: row.status };
 }
 
 // ------------------------------------------------------------------ release
