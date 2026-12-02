@@ -9,6 +9,7 @@ const STATUS: Record<BookingErrorCode, number> = {
   too_many: 429,
   closed: 503,
   invalid: 400,
+  unauthorized: 401,
   network: 502,
 };
 
@@ -68,4 +69,13 @@ export function clientIp(req: Request) {
   return (
     h.get("x-nf-client-connection-ip") ?? h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip") ?? null
   );
+}
+
+/** One cookie from the request (route handlers). */
+export function readCookie(req: Request, name: string) {
+  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return "";
 }

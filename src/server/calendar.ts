@@ -101,6 +101,14 @@ export async function createBookingEvent(g: Google, b: BookingEventInput) {
   return ev.id;
 }
 
+/** New title / notes on a booking's event (e.g. the "DUE" tag dropped once the balance is paid). */
+export async function updateBookingEvent(g: Google, eventId: string, b: { title: string; description: string }) {
+  await call(g, `/events/${encodeURIComponent(eventId)}`, {
+    method: "PATCH",
+    body: { summary: b.title, description: b.description },
+  });
+}
+
 /** One event by id (to follow a booking the owner dragged outside the listed window). */
 export async function getEvent(g: Google, eventId: string): Promise<CalendarEvent | null> {
   try {

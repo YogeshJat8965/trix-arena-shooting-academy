@@ -48,14 +48,6 @@ export function env() {
         }
       : null;
 
-  // Direct UPI (no gateway): a fresh QR per booking, the visitor enters the UTR and the
-  // owner verifies against their UPI app. Used when Razorpay isn't configured.
-  const upiId = (e.UPI_ID ?? "").trim();
-  const upiMc = (e.UPI_MCC ?? "").trim();
-  const upi = /^[\w.-]{2,}@[a-z][\w.-]*$/i.test(upiId)
-    ? { id: upiId, name: e.UPI_NAME?.trim() || "Trix Arena", mc: /^\d{4}$/.test(upiMc) ? upiMc : undefined }
-    : null;
-
   const resend = e.RESEND_API_KEY
     ? { apiKey: e.RESEND_API_KEY, from: e.EMAIL_FROM || "Trix Arena <bookings@trixarena.in>" }
     : null;
@@ -73,9 +65,8 @@ export function env() {
       "http://localhost:3000"
     ).replace(/\/$/, ""),
     razorpay,
-    upi,
-    /** Test checkout without a gateway: only when neither Razorpay nor UPI is set up, and only locally. */
-    mockPayments: !razorpay && !upi && local,
+    /** Test checkout without a gateway: only when Razorpay isn't set up, and only locally. */
+    mockPayments: !razorpay && local,
     google,
     resend,
     /** Booking alerts go here (comma-separated). Locally they land in the outbox anyway. */
@@ -83,8 +74,9 @@ export function env() {
     /** Salt for hashing visitor IPs (rate limiting without storing IPs). */
     secret: e.BOOKING_SECRET || e.RAZORPAY_KEY_SECRET || "trix-local-secret",
     /**
-     * Secret path segment of the owner's page (/owner/<key>), where UPI payments are
-     * verified. OWNER_KEY if set; otherwise derived from BOOKING_SECRET; locally "local".
+     * Secret path segment of the owner's page (/owner/<key>): every booking, and where the
+     * balance taken at the counter is recorded. OWNER_KEY if set; otherwise derived from
+     * BOOKING_SECRET; locally "local".
      * No key in production → no owner page.
      */
     ownerKey:

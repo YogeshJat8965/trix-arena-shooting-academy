@@ -89,7 +89,7 @@ export const TERMS: Policy = {
       id: "changes-refunds",
       heading: "Rescheduling, cancellation and refunds",
       body: [
-        "You can reschedule free of charge up to 24 hours before your slot. Bookings can't be cancelled online. The full rules, including what happens if we have to cancel, are in our [Cancellation & refund policy](/refund-policy).",
+        "You can reschedule free of charge up to 24 hours before your slot. Bookings can't be cancelled online, and an advance (if you paid one instead of the full price) is non-refundable. The full rules, including what happens if we have to cancel, are in our [Cancellation & refund policy](/refund-policy).",
       ],
     },
     {
@@ -247,11 +247,20 @@ export const REFUNDS: Policy = {
   summary: [
     "Reschedule free up to 24 hours before your slot: call or WhatsApp us.",
     "Confirmed bookings can't be cancelled online, and no-shows aren't refunded.",
+    "Paid an advance? It's non-refundable; the rest is paid at the counter.",
     "If we have to cancel, you choose: a full refund or a new slot.",
     "Refunds go back to how you paid, usually within 5–7 working days.",
   ],
   updated: UPDATED,
   sections: [
+    {
+      id: "advance",
+      heading: "Advance bookings",
+      body: [
+        "When you book online you can pay in full, or pay a ₹500 or ₹1,000 advance and the rest at the counter on the day (cash, UPI or card).",
+        "The advance holds your lane for you and is non-refundable, including if you don't turn up. You can still reschedule (below): the advance moves with your booking.",
+      ],
+    },
     {
       id: "reschedule",
       heading: "Rescheduling",
@@ -279,7 +288,7 @@ export const REFUNDS: Policy = {
       id: "we-cancel",
       heading: "If we have to cancel",
       body: [
-        "If we close the range or a lane for any reason (maintenance, a power cut, an emergency), we'll contact you as early as we can and you can choose: a full refund, or a new slot.",
+        "If we close the range or a lane for any reason (maintenance, a power cut, an emergency), we'll contact you as early as we can and you can choose: a full refund of what you paid (including an advance), or a new slot.",
       ],
     },
     {

@@ -10,15 +10,28 @@ import { BookingError } from "@/lib/booking/types";
  * account login, blocks and closed days, booking events, and the owner's drags and
  * deletions flowing back into the bookings.
  */
-const { keys } = vi.hoisted(() => {
+const { keys, sent } = vi.hoisted(() => {
   process.env.BOOKING_PGLITE_DIR = "memory://";
+  process.env.BOOKING_SECRET = "calendar-test-secret";
   delete process.env.RAZORPAY_KEY_ID;
   delete process.env.OWNER_EMAIL;
-  return { keys: { publicKey: "" } };
+  return { keys: { publicKey: "" }, sent: [] as Email[] };
 });
-vi.mock("@/server/email/send", () => ({ sendEmail: async (): Promise<void> => undefined }));
+vi.mock("@/server/email/send", () => ({
+  sendEmail: async (m: Email): Promise<void> => {
+    sent.push(m);
+  },
+}));
 
-import { clearCalendarCache, confirmBooking, getAvailability, holdBooking } from "@/server/booking/service";
+import type { Email } from "@/server/email/send";
+import {
+  clearCalendarCache,
+  confirmBooking,
+  getAvailability,
+  holdBooking,
+  syncCalendar,
+  syncKey,
+} from "@/server/booking/service";
 import { db } from "@/server/db";
 import { bookings } from "@/server/db/schema";
 
@@ -103,6 +116,7 @@ beforeEach(async () => {
   await (await db()).delete(bookings);
   Object.assign(google, { events: [], created: [], lookedUp: [], down: false });
   clearCalendarCache();
+  sent.length = 0;
 });
 
 let n = 0;
@@ -118,10 +132,20 @@ const outcome = (p: Promise<unknown>) =>
     () => "ok",
     (e) => (e instanceof BookingError ? e.code : `crash: ${e}`),
   );
-const day = async (date = DATE) => {
+const day = async (date = DATE, now = T0) => {
   clearCalendarCache();
-  return (await getAvailability(T0)).find((d) => d.date === date)!;
+  return (await getAvailability(now)).find((d) => d.date === date)!;
 };
+const paidBooking = async (start = "15:00", date = DATE) => {
+  const h = await holdBooking(req(start, date), { now: T0 });
+  const b = await confirmBooking(
+    { bookingId: h.bookingId, payment: { orderId: h.payment.orderId, paymentId: `pay_${n}`, signature: "mock" } },
+    T0,
+  );
+  sent.length = 0; // drop the confirmation emails
+  return b;
+};
+const toCustomer = (email: string) => sent.filter((m) => m.to === email);
 const lanes = (d: Awaited<ReturnType<typeof day>>, start: string) => d.slots.find((s) => s.start === start)!.lanesLeft;
 const timed = (id: string, summary: string, date: string, from: string, to: string): CalendarEvent => ({
   id,
@@ -207,5 +231,54 @@ describe("Google Calendar as the admin", () => {
     google.down = true;
     expect(lanes(await day(), "15:00")).toBe(4);
     expect(await outcome(holdBooking(req("15:00"), { now: T0 }))).toBe("ok");
+  });
+
+  it("emails the customer when the owner moves their booking", async () => {
+    const b = await paidBooking("15:00");
+    Object.assign(google.events[0], timed("ev1", "", DATE, "18:00", "19:00"));
+    // several servers reading the calendar at once still send one email
+    clearCalendarCache();
+    await Promise.all([getAvailability(T0), getAvailability(T0), getAvailability(T0)]);
+    const mails = toCustomer(b.customer.email);
+    expect(mails).toHaveLength(1);
+    expect(mails[0].subject).toContain(`Booking moved`);
+    expect(mails[0].subject).toContain(b.code);
+    expect(mails[0].text).toMatch(/Now: .*6 PM/);
+    expect(mails[0].text).toMatch(/Was: .*3 PM/);
+    expect(mails[0].attachments?.[0].filename).toBe(`trix-arena-${b.code}.ics`);
+
+    // stretching only the end time isn't news
+    Object.assign(google.events[0], timed("ev1", "", DATE, "18:00", "19:30"));
+    await day();
+    expect(toCustomer(b.customer.email)).toHaveLength(1);
+  });
+
+  it("emails the customer when the owner deletes their booking", async () => {
+    const b = await paidBooking("15:00");
+    google.events[0].status = "cancelled";
+    await day();
+    await day(); // read again: still one email
+    const mails = toCustomer(b.customer.email);
+    expect(mails).toHaveLength(1);
+    expect(mails[0].subject).toContain(`Booking cancelled`);
+    expect(mails[0].text).toContain(b.code);
+  });
+
+  it("doesn't email about sessions that are already over", async () => {
+    const b = await paidBooking("15:00");
+    google.events[0].status = "cancelled"; // owner tidies up the calendar afterwards
+    await day(DATE, new Date("2026-12-03T12:00:00Z")); // 5:30 PM IST, after the 3 PM session
+    const [r] = await (await db()).select().from(bookings);
+    expect(r.status).toBe("cancelled");
+    expect(toCustomer(b.customer.email)).toHaveLength(0);
+  });
+
+  it("the 15-minute sync picks up changes with nobody on the site, and needs its key", async () => {
+    const b = await paidBooking("15:00");
+    google.events[0].status = "cancelled";
+    expect(await outcome(syncCalendar("wrong", T0))).toBe("invalid");
+    expect(toCustomer(b.customer.email)).toHaveLength(0);
+    await syncCalendar(syncKey(), T0);
+    expect(toCustomer(b.customer.email)).toHaveLength(1);
   });
 });

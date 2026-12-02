@@ -16,8 +16,11 @@ export const BOOKING = {
   lanes: 4,
   /** How long a lane is held while the visitor pays. */
   holdMinutes: 10,
-  /** Direct UPI takes longer (switch apps, pay, come back, type the UTR). */
-  upiHoldMinutes: 20,
+  /**
+   * Advance amounts (₹) offered next to paying in full; the rest is paid at the counter.
+   * Confirmed by the client. Advances are non-refundable (see content/policies.ts).
+   */
+  advanceOptions: [500, 1000],
   /** Weekdays the range is closed, 0 = Sunday. Confirmed: open every day. */
   closedWeekdays: [] as number[],
 } as const;
@@ -27,3 +30,8 @@ export const BOOKING = {
  * book" (used while Razorpay KYC is pending).
  */
 export const BOOKINGS_ENABLED = process.env.NEXT_PUBLIC_BOOKINGS !== "off";
+
+/** What the visitor pays online: the full price, or one of the advances (if it's less than the price). */
+export function advanceChoices(price: number): number[] {
+  return BOOKING.advanceOptions.filter((a) => a < price);
+}

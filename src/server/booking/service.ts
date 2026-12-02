@@ -4,22 +4,25 @@ import { and, eq, gt, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { PACKAGES, activePackages } from "@/content/packages";
 import { EMPTY_CALENDAR, dayAvailability, isDayClosed, lanesTaken, type CalendarState } from "@/lib/booking/capacity";
 import { parseCalendar, type BookingEventPosition } from "@/lib/booking/calendar-rules";
-import { BOOKING, BOOKINGS_ENABLED } from "@/lib/booking/config";
+import { BOOKING, BOOKINGS_ENABLED, advanceChoices } from "@/lib/booking/config";
 import {
+  collectRequestSchema,
   confirmRequestSchema,
   holdRequestSchema,
-  ownerActionSchema,
   releaseRequestSchema,
-  utrRequestSchema,
 } from "@/lib/booking/schema";
-import { bookingDays, isBookable, slotEnd, slotStarts } from "@/lib/booking/slots";
+import { addDays, bookingDays, isBookable, istNow, slotEnd, slotStarts, toMinutes } from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
-import { getEvent, listEvents } from "../calendar";
+import { getEvent, listEvents, updateBookingEvent } from "../calendar";
 import { db, type DB } from "../db";
 import { bookings, type BookingRow } from "../db/schema";
+import { sendEmail, type Email } from "../email/send";
+import { bookingView, cancelledEmail, rescheduledEmail, type BookingView } from "../email/templates";
 import { env } from "../env";
+import { assertOwnerSession } from "../owner-auth";
 import { createOrder, verifyPaymentSignature, verifyWebhookSignature, type WebhookEvent } from "../razorpay";
-import { runEffects, runPendingEffects } from "./effects";
+import { bookingEventText, runEffects, runPendingEffects } from "./effects";
+import { duePaise } from "./money";
 
 /**
  * The booking engine. Rules:
@@ -29,8 +32,8 @@ import { runEffects, runPendingEffects } from "./effects";
  *    people racing for the last lane can't both get it.
  *  - Confirming is idempotent: the browser callback and the Razorpay webhook may both
  *    arrive; the first one wins and runs the side effects (emails, calendar) once.
- *  - Direct UPI has no gateway to ask, so the visitor's UTR makes the booking "pending"
- *    (the lane is theirs) and the owner confirms it after seeing the money arrive.
+ *  - The visitor pays in full or an advance (BOOKING.advanceOptions); the balance is paid
+ *    at the counter and recorded by the owner on the owner page.
  */
 
 /** A payment landing just after the visitor's timer (slow UPI) still gets its lane. */
@@ -42,7 +45,7 @@ type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 /** Rows occupying a lane at `now`. */
 const active = (now: Date) =>
   or(
-    inArray(bookings.status, ["confirmed", "pending"]),
+    eq(bookings.status, "confirmed"),
     and(eq(bookings.status, "held"), gt(bookings.holdExpiresAt, new Date(now.getTime() - GRACE_MS))),
   );
 
@@ -58,7 +61,7 @@ function toPublic(r: BookingRow): Booking {
   return {
     id: r.id,
     code: r.code,
-    status: r.status === "pending" ? "pending" : "confirmed",
+    status: "confirmed",
     packageId: r.packageId,
     date: r.date,
     start: r.start,
@@ -72,6 +75,8 @@ function toPublic(r: BookingRow): Booking {
       redName: r.redName ?? undefined,
     },
     amount: r.amount / 100,
+    total: r.total / 100,
+    due: duePaise(r) / 100,
   };
 }
 
@@ -87,7 +92,7 @@ export const clearCalendarCache = () => calendarCache.clear();
  * read fresh (maxAgeMs 0) right before taking a lane. If Google is unreachable the
  * last known state (or none) is used, so a calendar outage never stops bookings.
  */
-async function calendarFor(from: string, to: string, maxAgeMs: number): Promise<CalendarState> {
+async function calendarFor(from: string, to: string, maxAgeMs: number, now = new Date()): Promise<CalendarState> {
   const g = env().google;
   if (!g) return EMPTY_CALENDAR;
   const key = `${from}|${to}`;
@@ -96,7 +101,7 @@ async function calendarFor(from: string, to: string, maxAgeMs: number): Promise<
   try {
     const { state, bookings: positions } = parseCalendar(await listEvents(g, from, to));
     calendarCache.set(key, { at: Date.now(), state });
-    await reconcile(from, to, positions).catch((err) => console.error("[calendar] reconcile failed", err));
+    await reconcile(from, to, positions, now).catch((err) => console.error("[calendar] reconcile failed", err));
     return state;
   } catch (err) {
     console.error("[calendar] read failed", err);
@@ -105,7 +110,7 @@ async function calendarFor(from: string, to: string, maxAgeMs: number): Promise<
 }
 
 /** Owner moved a booking event → move the booking. Deleted it → cancel the booking. */
-async function reconcile(from: string, to: string, positions: BookingEventPosition[]) {
+async function reconcile(from: string, to: string, positions: BookingEventPosition[], now = new Date()) {
   const g = env().google;
   if (!g) return;
   const d = await db();
@@ -128,14 +133,53 @@ async function reconcile(from: string, to: string, positions: BookingEventPositi
   for (const p of positions) {
     const r = known.find((x) => x.id === p.bookingId);
     if (!r || r.status !== "confirmed") continue;
+    // Each change is a conditional update, so when several servers read the calendar at
+    // once only one of them wins it and the customer gets one email.
     if (p.cancelled) {
-      await d.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, r.id));
+      const [won] = await d
+        .update(bookings)
+        .set({ status: "cancelled" })
+        .where(and(eq(bookings.id, r.id), eq(bookings.status, "confirmed")))
+        .returning();
+      if (!won) continue;
       console.log(`[calendar] ${r.code} cancelled from the calendar`);
+      if (isUpcoming(r.date, r.start, now)) await notifyCustomer(cancelledEmail, won);
     } else if (p.date && p.start && p.end && (p.date !== r.date || p.start !== r.start || p.end !== r.end)) {
-      await d.update(bookings).set({ date: p.date, start: p.start, end: p.end }).where(eq(bookings.id, r.id));
+      const [won] = await d
+        .update(bookings)
+        .set({ date: p.date, start: p.start, end: p.end })
+        .where(
+          and(
+            eq(bookings.id, r.id),
+            eq(bookings.status, "confirmed"),
+            eq(bookings.date, r.date),
+            eq(bookings.start, r.start),
+            eq(bookings.end, r.end),
+          ),
+        )
+        .returning();
+      if (!won) continue;
       console.log(`[calendar] ${r.code} moved to ${p.date} ${p.start}`);
+      // a new day or start time is news to the customer; stretching the end isn't
+      const moved = p.date !== r.date || p.start !== r.start;
+      if (moved && (isUpcoming(r.date, r.start, now) || isUpcoming(p.date, p.start, now)))
+        await notifyCustomer((v) => rescheduledEmail(v, { date: r.date, start: r.start }), won);
     }
   }
+}
+
+/** Still ahead of us (IST)? Tidying old events out of the calendar shouldn't email anyone. */
+function isUpcoming(date: string, start: string, now: Date) {
+  const t = istNow(now);
+  return date > t.date || (date === t.date && toMinutes(start) > t.minutes);
+}
+
+async function notifyCustomer(template: (v: BookingView) => Email, row: BookingRow) {
+  const cfg = env();
+  const testMode = row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
+  await sendEmail(template(bookingView(row, cfg.siteUrl, testMode))).catch((err) =>
+    console.error(`[calendar] email to ${row.code} failed`, err),
+  );
 }
 
 // ------------------------------------------------------------------ availability
@@ -145,7 +189,7 @@ export async function getAvailability(now = new Date()): Promise<DayAvailability
   const days = bookingDays(now);
   const from = days[0];
   const to = days[days.length - 1];
-  const calendar = await calendarFor(from, to, 30_000);
+  const calendar = await calendarFor(from, to, 30_000, now);
   const d = await db();
   const rows = await d
     .select({ date: bookings.date, start: bookings.start, end: bookings.end })
@@ -170,7 +214,7 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
   const now = ctx.now ?? new Date();
   const cfg = env();
   if (!BOOKINGS_ENABLED) throw new BookingError("closed", "Online booking is paused. Call or WhatsApp us to book.");
-  if (!cfg.razorpay && !cfg.upi && !cfg.mockPayments)
+  if (!cfg.razorpay && !cfg.mockPayments)
     throw new BookingError("closed", "Online payment isn't switched on yet. Call or WhatsApp us to book.");
 
   const parsed = holdRequestSchema.safeParse(input);
@@ -183,8 +227,11 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
     throw invalid("Pick a day and time from the list.");
   if (!isBookable(req.date, req.start, now))
     throw new BookingError("slot_full", "That time has just closed for booking. Pick another.");
+  if (req.advance !== undefined && !advanceChoices(pkg.price).includes(req.advance))
+    throw invalid("Pick one of the payment options.");
+  const payNow = (req.advance ?? pkg.price) * 100;
 
-  const calendar = await calendarFor(req.date, req.date, 0);
+  const calendar = await calendarFor(req.date, req.date, 0, now);
   if (isDayClosed(req.date, calendar))
     throw new BookingError("slot_full", "The range is closed that day. Pick another day.");
 
@@ -199,8 +246,8 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       throw new BookingError("too_many", "You already have lanes on hold. Finish paying for one, or wait 10 minutes.");
   }
 
-  const provider = cfg.razorpay ? "razorpay" : cfg.upi ? "upi" : "mock";
-  const holdMs = (provider === "upi" ? BOOKING.upiHoldMinutes : BOOKING.holdMinutes) * 60_000;
+  const provider = cfg.razorpay ? "razorpay" : "mock";
+  const holdMs = BOOKING.holdMinutes * 60_000;
   const row = await d.transaction(async (tx) => {
     await lockDay(tx, req.date);
     const taken = await tx
@@ -219,7 +266,8 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
           status: "held",
           packageId: pkg.id,
           people: pkg.people,
-          amount: pkg.price * 100,
+          amount: payNow,
+          total: pkg.price * 100,
           date: req.date,
           start: req.start,
           end: slotEnd(req.start),
@@ -246,7 +294,13 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       const order = await createOrder(cfg.razorpay, {
         amount: row.amount,
         receipt: row.code,
-        notes: { bookingId: row.id, code: row.code, slot: `${row.date} ${row.start}`, package: pkg.name },
+        notes: {
+          bookingId: row.id,
+          code: row.code,
+          slot: `${row.date} ${row.start}`,
+          package: pkg.name,
+          payment: req.advance ? `advance of ${pkg.price}` : "full",
+        },
       });
       payment = { provider: "razorpay", orderId: order.id, keyId: cfg.razorpay.keyId };
     } catch (err) {
@@ -254,14 +308,6 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       await d.update(bookings).set({ status: "released" }).where(eq(bookings.id, row.id));
       throw new BookingError("payment_failed", "Couldn't start the payment. Try again in a moment.");
     }
-  } else if (cfg.upi) {
-    payment = {
-      provider: "upi",
-      orderId: `upi_${row.code}`,
-      code: row.code,
-      uri: upiUri(cfg.upi, row.amount, row.code),
-      payeeName: cfg.upi.name,
-    };
   } else {
     payment = { provider: "mock", orderId: `order_mock_${row.id.replace(/-/g, "").slice(0, 14)}` };
   }
@@ -271,28 +317,11 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
     bookingId: row.id,
     holdExpiresAt: row.holdExpiresAt.toISOString(),
     amount: row.amount,
+    total: row.total,
+    ...(req.advance ? { advance: req.advance } : {}),
     currency: "INR",
     payment,
   };
-}
-
-/**
- * A UPI "pay" link (NPCI deep-link format) with the amount and the booking code as the
- * note. The QR on screen and the "Pay with UPI app" button are both this string.
- */
-export function upiUri(upi: { id: string; name: string; mc?: string }, amountPaise: number, code: string) {
-  const q = [
-    ["pa", upi.id],
-    ["pn", upi.name],
-    // merchant category code from a bank/merchant QR; some apps limit merchant VPAs without it
-    ...(upi.mc ? [["mc", upi.mc]] : []),
-    ["am", (amountPaise / 100).toFixed(2)],
-    ["cu", "INR"],
-    ["tn", code],
-  ]
-    .map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%40/g, "@")}`) // some UPI apps want a literal @
-    .join("&");
-  return `upi://pay?${q}`;
 }
 
 // ------------------------------------------------------------------ confirm
@@ -309,7 +338,7 @@ async function finalize(id: string, paymentId: string, now: Date): Promise<Booki
   if (before.status !== "held" && before.status !== "released") return before;
 
   const inTime = (r: BookingRow) => r.status === "held" && r.holdExpiresAt.getTime() + GRACE_MS > now.getTime();
-  const calendar = inTime(before) ? EMPTY_CALENDAR : await calendarFor(before.date, before.date, 0);
+  const calendar = inTime(before) ? EMPTY_CALENDAR : await calendarFor(before.date, before.date, 0, now);
 
   const { row, changed } = await d.transaction(async (tx) => {
     await lockDay(tx, before.date);
@@ -397,200 +426,111 @@ export async function razorpayWebhook(rawBody: string, signature: string | null,
   return { code: done.code, status: done.status };
 }
 
-// ------------------------------------------------------------------ direct UPI
-
-/** Is there a lane for this row at its slot, not counting the row itself? */
-async function laneFreeFor(tx: Tx, row: BookingRow, now: Date, calendar: CalendarState) {
-  const others = await tx
-    .select({ start: bookings.start, end: bookings.end })
-    .from(bookings)
-    .where(and(eq(bookings.date, row.date), ne(bookings.id, row.id), active(now)));
-  return !isDayClosed(row.date, calendar) && lanesTaken(row.start, others, calendar.blocks[row.date]) < BOOKING.lanes;
-}
-
-const isUniqueViolation = (err: unknown) =>
-  (err as { code?: string; cause?: { code?: string } })?.code === "23505" ||
-  (err as { cause?: { code?: string } })?.cause?.code === "23505";
-
-/**
- * The visitor paid by UPI and entered the UTR. Inside the hold the lane becomes theirs
- * ("pending" until the owner sees the money). After the hold it's theirs only if a lane
- * is still free; if not, the booking is marked for a refund and both sides are told.
- */
-export async function submitUtr(input: unknown, now = new Date()): Promise<Booking> {
-  const parsed = utrRequestSchema.safeParse(input);
-  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Check the UPI reference and try again.");
-  const { bookingId, utr } = parsed.data;
-
-  const d = await db();
-  const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
-  if (!before || before.provider !== "upi") throw invalid("We couldn't find that booking.");
-  if (before.status === "pending" || before.status === "confirmed") {
-    if (before.utr === utr) return toPublic(before);
-    throw invalid("This booking already has a payment reference. WhatsApp us if something's wrong.");
-  }
-  if (before.status !== "held" && before.status !== "released")
-    throw invalid("This booking was cancelled. Don't pay again: WhatsApp us your UPI reference.");
-
-  const [dupe] = await d
-    .select({ id: bookings.id })
-    .from(bookings)
-    .where(and(eq(bookings.utr, utr), ne(bookings.id, bookingId)));
-  if (dupe) throw invalid("That UPI reference is already used for another booking. Check the number, or WhatsApp us.");
-
-  const inTime = before.status === "held" && before.holdExpiresAt.getTime() + GRACE_MS > now.getTime();
-  const calendar = inTime ? EMPTY_CALENDAR : await calendarFor(before.date, before.date, 0);
-
-  let row: BookingRow;
-  try {
-    row = await d.transaction(async (tx) => {
-      await lockDay(tx, before.date);
-      const [cur] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for("update");
-      if (cur.status !== "held" && cur.status !== "released") return cur;
-      const ok = inTime || (await laneFreeFor(tx, cur, now, calendar));
-      const [updated] = await tx
-        .update(bookings)
-        .set({ status: ok ? "pending" : "conflict", utr, utrAt: now, paymentId: `UPI ${utr}` })
-        .where(eq(bookings.id, bookingId))
-        .returning();
-      return updated;
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) throw invalid("That UPI reference is already used for another booking.");
-    throw err;
-  }
-
-  await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
-  if (row.status === "conflict")
-    throw new BookingError(
-      "refunded",
-      "Your hold ran out and that lane went to someone else. Don't pay again: the range will call you to move you to another time or refund you.",
-    );
-  if (row.status !== "pending" && row.status !== "confirmed") throw invalid("This booking was cancelled.");
-  return toPublic(row);
-}
-
-// ------------------------------------------------------------------ owner (UPI checks)
-
-function assertOwner(key: string) {
-  const want = env().ownerKey;
-  const a = Buffer.from(key);
-  const b = Buffer.from(want);
-  if (!want || a.length !== b.length || !timingSafeEqual(a, b)) throw new BookingError("invalid", "Not found.");
-}
+// ------------------------------------------------------------------ owner page
 
 export type OwnerBooking = {
   id: string;
   code: string;
-  /** pending: UTR entered, check and verify · unpaid: no UTR (hold may have run out) · rest: done */
-  state: "pending" | "unpaid" | "late" | "confirmed" | "rejected";
+  /** cancelled: from the calendar · conflict: paid too late, refunded */
+  status: "confirmed" | "cancelled" | "conflict";
   packageName: string;
-  amount: number;
+  people: number;
+  /** "Asha vs Rohan" for duo packages, the name otherwise. */
+  players: string;
   date: string;
   start: string;
+  end: string;
   name: string;
   phone: string;
   email: string;
-  utr: string | null;
+  /** Rupees: the package price, paid online, and still due at the counter. */
+  total: number;
+  paid: number;
+  due: number;
+  /** The balance the owner recorded at the counter: when and how. */
+  balanceCollectedAt: string | null;
+  balanceMethod: "cash" | "online" | null;
+  paymentId: string | null;
+  refundId: string | null;
   createdAt: string;
-  holdOver: boolean;
 };
 
-/** The owner's list: what needs checking, recent unpaid holds (findable by code), recent decisions. */
-export async function ownerBookings(key: string, now = new Date()) {
-  assertOwner(key);
-  const d = await db();
-  const since = new Date(now.getTime() - 7 * 86_400_000);
-  const rows = await d
-    .select()
-    .from(bookings)
-    .where(and(eq(bookings.provider, "upi"), gt(bookings.createdAt, since)))
-    .orderBy(sql`${bookings.createdAt} desc`)
-    .limit(200);
-  const recentUnpaid = new Date(now.getTime() - 2 * 86_400_000);
-  const list: OwnerBooking[] = [];
-  for (const r of rows) {
-    const state: OwnerBooking["state"] | null =
-      r.status === "pending"
-        ? "pending"
-        : r.status === "conflict"
-          ? "late"
-          : r.status === "confirmed"
-            ? "confirmed"
-            : r.status === "rejected"
-              ? "rejected"
-              : (r.status === "held" || r.status === "released") && r.createdAt > recentUnpaid
-                ? "unpaid"
-                : null;
-    if (!state) continue;
-    const pkg = PACKAGES.find((p) => p.id === r.packageId);
-    list.push({
-      id: r.id,
-      code: r.code,
-      state,
-      packageName: pkg?.name ?? r.packageId,
-      amount: r.amount / 100,
-      date: r.date,
-      start: r.start,
-      name: r.name,
-      phone: r.phone,
-      email: r.email,
-      utr: r.utr,
-      createdAt: r.createdAt.toISOString(),
-      holdOver: r.status !== "held" || r.holdExpiresAt.getTime() + GRACE_MS < now.getTime(),
-    });
-  }
-  return list;
+function toOwner(r: BookingRow): OwnerBooking {
+  const pkg = PACKAGES.find((p) => p.id === r.packageId);
+  const duo = pkg?.format === "duo";
+  return {
+    id: r.id,
+    code: r.code,
+    status: r.status as OwnerBooking["status"],
+    packageName: pkg?.name ?? r.packageId,
+    people: r.people,
+    players: duo ? `${r.blueName || r.name.split(" ")[0]} vs ${r.redName || "Player Red"}` : r.name,
+    date: r.date,
+    start: r.start,
+    end: r.end,
+    name: r.name,
+    phone: r.phone,
+    email: r.email,
+    total: r.total / 100,
+    paid: r.amount / 100,
+    due: r.status === "confirmed" ? duePaise(r) / 100 : 0,
+    balanceCollectedAt: r.balanceCollectedAt?.toISOString() ?? null,
+    balanceMethod: r.balanceMethod ?? null,
+    paymentId: r.paymentId,
+    refundId: r.refundId,
+    createdAt: r.createdAt.toISOString(),
+  };
 }
 
 /**
- * Owner checked their UPI app. Verify → confirmed (calendar + customer email). A hold
- * that never got a UTR (found by the code in the payment note) or a late payment can
- * be verified too, if a lane is free. Reject → the lane is freed and the customer told.
+ * The owner's list, straight from the database: every paid booking from the last 60 days
+ * onwards (confirmed, cancelled from the calendar, or refunded as too late), by slot.
  */
-export async function ownerAction(input: unknown, now = new Date()) {
-  const parsed = ownerActionSchema.safeParse(input);
+export async function ownerBookings(key: string, session: string, now = new Date()) {
+  await assertOwnerSession(key, session, now);
+  const d = await db();
+  const from = addDays(istNow(now).date, -60);
+  const rows = await d
+    .select()
+    .from(bookings)
+    .where(and(inArray(bookings.status, ["confirmed", "cancelled", "conflict"]), gte(bookings.date, from)))
+    .orderBy(bookings.date, bookings.start, bookings.createdAt)
+    .limit(2000);
+  return rows.map(toOwner);
+}
+
+/**
+ * The customer paid the balance at the counter (method), or the owner undoes that
+ * (method null). Recorded on the booking; the calendar event's "DUE" tag follows.
+ */
+export async function collectBalance(input: unknown, session: string, now = new Date()): Promise<OwnerBooking> {
+  const parsed = collectRequestSchema.safeParse(input);
   if (!parsed.success) throw invalid("Bad request.");
-  const { key, bookingId, action } = parsed.data;
-  assertOwner(key);
+  const { key, bookingId, method } = parsed.data;
+  await assertOwnerSession(key, session, now);
 
   const d = await db();
   const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
-  if (!before || before.provider !== "upi") throw invalid("We couldn't find that booking.");
-  const open = ["pending", "held", "released", "conflict"];
-  if (!open.includes(before.status)) return { code: before.code, status: before.status };
+  if (!before) throw invalid("We couldn't find that booking.");
+  if (before.status !== "confirmed") throw invalid("Only confirmed bookings have a balance to collect.");
+  if (before.total <= before.amount) throw invalid("This booking was paid in full online. Nothing is due.");
 
-  const calendar = action === "verify" ? await calendarFor(before.date, before.date, 0) : EMPTY_CALENDAR;
-  const row = await d.transaction(async (tx) => {
-    await lockDay(tx, before.date);
-    const [cur] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for("update");
-    if (!open.includes(cur.status)) return cur;
-    if (action === "reject") {
-      const [r] = await tx.update(bookings).set({ status: "rejected" }).where(eq(bookings.id, cur.id)).returning();
-      return r;
-    }
-    const holdsLane =
-      cur.status === "pending" || (cur.status === "held" && cur.holdExpiresAt.getTime() + GRACE_MS > now.getTime());
-    if (!holdsLane && !(await laneFreeFor(tx, cur, now, calendar)))
-      throw new BookingError(
-        "slot_full",
-        "No lane is free at that time any more. Call the customer to pick another time, or refund them.",
-      );
-    const [r] = await tx
-      .update(bookings)
-      .set({
-        status: "confirmed",
-        confirmedAt: now,
-        paymentId: cur.paymentId ?? "UPI (verified by owner)",
-        ownerEmailedAt: cur.ownerEmailedAt ?? now, // the owner did this themselves
-      })
-      .where(eq(bookings.id, cur.id))
-      .returning();
-    return r;
-  });
+  const [row] = await d
+    .update(bookings)
+    .set(
+      method ? { balanceCollectedAt: now, balanceMethod: method } : { balanceCollectedAt: null, balanceMethod: null },
+    )
+    .where(eq(bookings.id, bookingId))
+    .returning();
 
-  await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
-  return { code: row.code, status: row.status };
+  const g = env().google;
+  if (g && row.calendarEventId) {
+    const text = bookingEventText(row, env());
+    await updateBookingEvent(g, row.calendarEventId, { title: text.title, description: text.description }).catch(
+      (err) => console.error(`[calendar] couldn't update ${row.code}`, err),
+    );
+  }
+  return toOwner(row);
 }
 
 // ------------------------------------------------------------------ release
@@ -604,5 +544,29 @@ export async function releaseBooking(input: unknown) {
     .update(bookings)
     .set({ status: "released" })
     .where(and(eq(bookings.id, parsed.data.bookingId), eq(bookings.status, "held")));
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------ scheduled sync
+
+/**
+ * The key the scheduled job sends (netlify/functions/calendar-sync.mts derives the same
+ * one). Only exists when BOOKING_SECRET is set, so there's no default to guess.
+ */
+export const syncKey = (secret = process.env.BOOKING_SECRET ?? "") =>
+  secret ? createHash("sha256").update(`calendar-sync|${secret}`).digest("hex") : "";
+
+/**
+ * Every 15 minutes: read the owner's calendar fresh, so a booking they moved or deleted
+ * is picked up (and the customer emailed) even when nobody is on the site. Also retries
+ * any booking emails / calendar events that failed earlier.
+ */
+export async function syncCalendar(key: string, now = new Date()) {
+  const want = syncKey();
+  const a = Buffer.from(key);
+  const b = Buffer.from(want);
+  if (!want || a.length !== b.length || !timingSafeEqual(a, b)) throw new BookingError("invalid", "Not found.");
+  clearCalendarCache();
+  await getAvailability(now);
   return { ok: true };
 }

@@ -269,6 +269,25 @@ describe("with Razorpay (fake gateway)", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("an advance opens an order for the advance only; a late one refunds just that", async () => {
+    const h = await holdBooking({ ...req(), advance: 1000 }, { now: T0 });
+    expect(calls[0].body).toMatchObject({ amount: 100_000 });
+    expect(await razorpayWebhook(...webhook(h.payment.orderId, "pay_adv", 320_000), at(1))).toEqual({
+      ignored: "amount mismatch",
+    });
+    expect(await razorpayWebhook(...webhook(h.payment.orderId, "pay_adv", 100_000), at(1))).toMatchObject({
+      status: "confirmed",
+    });
+    expect(sent[0].text).toContain("To pay at the counter: ₹2,200");
+
+    const late = await holdBooking({ ...req(), advance: 500 }, { now: T0 });
+    for (let i = 0; i < 3; i++) await holdBooking(req(), { now: at(15) });
+    expect(await razorpayWebhook(...webhook(late.payment.orderId, "pay_late_adv", 50_000), at(16))).toMatchObject({
+      status: "conflict",
+    });
+    expect(calls.find((c) => c.path === "/v1/payments/pay_late_adv/refund")?.body).toMatchObject({ amount: 50_000 });
+  });
+
   it("the webhook alone confirms a booking when the visitor closed the tab", async () => {
     const h = await holdBooking(req(), { now: T0 });
     expect(await razorpayWebhook(...webhook(h.payment.orderId, "pay_2", 320_000, "order.paid"), at(3))).toMatchObject({

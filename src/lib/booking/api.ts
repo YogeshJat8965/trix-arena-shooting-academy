@@ -6,7 +6,6 @@ import {
   type DayAvailability,
   type HoldRequest,
   type HoldResponse,
-  type UtrRequest,
 } from "./types";
 
 /** What the booking UI talks to: the routes in src/app/api/booking. */
@@ -16,8 +15,6 @@ export interface BookingApi {
   hold(req: HoldRequest): Promise<HoldResponse>;
   confirm(req: ConfirmRequest): Promise<Booking>;
   release(bookingId: string): Promise<void>;
-  /** Direct UPI: the visitor paid and enters the UPI reference. */
-  utr(req: UtrRequest): Promise<Booking>;
 }
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
@@ -43,7 +40,6 @@ export const bookingApi: BookingApi = {
   availability: () => call("/api/booking/availability"),
   hold: (req) => call("/api/booking/hold", req),
   confirm: (req) => call("/api/booking/confirm", req),
-  utr: (req) => call("/api/booking/utr", req),
   release: async (bookingId) => {
     await call("/api/booking/release", { bookingId }).catch(() => undefined); // best effort: holds expire anyway
   },

@@ -3,30 +3,49 @@ import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { formatPhone } from "@/lib/booking/schema";
 import { createBookingEvent } from "../calendar";
 import { db } from "../db";
-import { bookings, type NewBookingRow } from "../db/schema";
+import { bookings, type BookingRow, type NewBookingRow } from "../db/schema";
 import { sendEmail } from "../email/send";
-import {
-  bookingView,
-  confirmationEmail,
-  ownerAlertEmail,
-  ownerConflictEmail,
-  ownerUpiCheckEmail,
-  refundEmail,
-  upiRejectedEmail,
-} from "../email/templates";
-import { env } from "../env";
+import { bookingView, confirmationEmail, ownerAlertEmail, ownerConflictEmail, refundEmail } from "../email/templates";
+import { env, type Env } from "../env";
 import { refundPayment } from "../razorpay";
 
 /**
  * What happens after a booking settles, each step at most once:
  *   confirmed → calendar event, customer email (+ .ics), owner alert
  *   conflict  → refund, customer "refunded" email, owner alert
- *   pending   → owner "check your UPI app" alert (direct UPI)
- *   rejected  → customer "we couldn't find your payment" email (direct UPI)
  * A short lock on the row stops the browser callback and the webhook doing it twice.
  * Each step records its own success, so a failed step is retried by the sweep
  * (runPendingEffects) without repeating the ones that worked.
  */
+const isTest = (row: BookingRow, cfg: Env) => row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
+
+/**
+ * Title and notes of a booking's event in the owner's calendar. A balance still due is
+ * in the title ("DUE ₹1,499"), so the counter sees it at a glance on the phone.
+ */
+export function bookingEventText(row: BookingRow, cfg: Env) {
+  const v = bookingView(row, cfg.siteUrl, isTest(row, cfg));
+  return {
+    title: `${v.test ? "[TEST] " : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
+    description: [
+      `${row.name} · ${formatPhone(row.phone)} · ${row.email}`,
+      `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
+      v.advance
+        ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
+        : `Paid ${v.amount} online · ${row.paymentId ?? ""}`,
+      v.advance
+        ? row.balanceCollectedAt
+          ? `Balance ${v.balanceText} paid at the counter (${row.balanceMethod ?? ""})`
+          : `DUE AT THE COUNTER: ${v.dueText}`
+        : "",
+      ``,
+      `Booked on the website. Drag this event to reschedule; delete it to cancel.`,
+    ]
+      .filter((l, i, all) => l || all[i - 1])
+      .join("\n"),
+  };
+}
+
 export async function runEffects(id: string) {
   const cfg = env();
   const d = await db();
@@ -41,8 +60,7 @@ export async function runEffects(id: string) {
 
   const patch: Partial<NewBookingRow> = {};
   try {
-    const testMode = row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
-    const v = bookingView(row, cfg.siteUrl, testMode);
+    const v = bookingView(row, cfg.siteUrl, isTest(row, cfg));
     const owners = cfg.ownerEmail
       .split(",")
       .map((s) => s.trim())
@@ -57,14 +75,7 @@ export async function runEffects(id: string) {
             date: row.date,
             start: row.start,
             end: row.end,
-            title: `${testMode ? "[TEST] " : ""}${v.pkg.name} · ${v.players} · ${row.code}`,
-            description: [
-              `${row.name} · ${formatPhone(row.phone)} · ${row.email}`,
-              `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
-              `Paid ${v.amount} online · ${row.paymentId ?? ""}`,
-              ``,
-              `Booked on the website. Drag this event to reschedule; delete it to cancel.`,
-            ].join("\n"),
+            ...bookingEventText(row, cfg),
           }).then((eventId) => (patch.calendarEventId = eventId)),
         );
       }
@@ -77,18 +88,6 @@ export async function runEffects(id: string) {
           ),
         );
     }
-
-    if (row.status === "pending" && !row.ownerEmailedAt) {
-      const ownerUrl = cfg.ownerKey ? `${cfg.siteUrl}/owner/${cfg.ownerKey}` : "";
-      steps.push(
-        (owners.length ? sendEmail(ownerUpiCheckEmail(v, owners, ownerUrl)) : Promise.resolve()).then(
-          () => (patch.ownerEmailedAt = new Date()),
-        ),
-      );
-    }
-
-    if (row.status === "rejected" && !row.customerEmailedAt)
-      steps.push(sendEmail(upiRejectedEmail(v)).then(() => (patch.customerEmailedAt = new Date())));
 
     if (row.status === "conflict") {
       let refundId = row.refundId;
@@ -108,10 +107,9 @@ export async function runEffects(id: string) {
         steps.push(sendEmail(refundEmail(v, !!refundId)).then(() => (patch.customerEmailedAt = new Date())));
       if (!row.ownerEmailedAt)
         steps.push(
-          (owners.length
-            ? sendEmail(ownerConflictEmail(v, owners, refundId, row.provider === "upi"))
-            : Promise.resolve()
-          ).then(() => (patch.ownerEmailedAt = new Date())),
+          (owners.length ? sendEmail(ownerConflictEmail(v, owners, refundId)) : Promise.resolve()).then(
+            () => (patch.ownerEmailedAt = new Date()),
+          ),
         );
     }
 
@@ -138,11 +136,11 @@ export async function runPendingEffects(now = new Date()) {
     .from(bookings)
     .where(
       and(
-        inArray(bookings.status, ["confirmed", "conflict", "pending", "rejected"]),
+        inArray(bookings.status, ["confirmed", "conflict"]),
         gt(bookings.createdAt, new Date(now.getTime() - 2 * 86_400_000)),
         or(
-          and(inArray(bookings.status, ["confirmed", "conflict", "rejected"]), isNull(bookings.customerEmailedAt)),
-          and(inArray(bookings.status, ["confirmed", "conflict", "pending"]), isNull(bookings.ownerEmailedAt)),
+          isNull(bookings.customerEmailedAt),
+          isNull(bookings.ownerEmailedAt),
           cfg.google ? and(eq(bookings.status, "confirmed"), isNull(bookings.calendarEventId)) : sql`false`,
           and(eq(bookings.status, "conflict"), eq(bookings.provider, "razorpay"), isNull(bookings.refundId)),
         ),

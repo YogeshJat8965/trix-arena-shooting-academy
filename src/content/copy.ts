@@ -163,7 +163,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How do I pay?",
-    a: "Online when you book: UPI, cards or netbanking through Razorpay. Your slot is confirmed the moment the payment goes through.",
+    a: "Online when you book: UPI, cards or netbanking through Razorpay. Pay in full, or just a ₹500 / ₹1,000 advance and the rest at the counter (cash, UPI or card). Your slot is confirmed the moment the payment goes through.",
   },
   {
     q: "Can I reschedule?",

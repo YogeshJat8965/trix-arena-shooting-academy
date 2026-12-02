@@ -5,6 +5,7 @@ import { googleCalendarHref } from "@/lib/booking/links";
 import { formatPhone } from "@/lib/booking/schema";
 import { dateLabel, timeLabel } from "@/lib/booking/slots";
 import type { BookingRow } from "../db/schema";
+import { duePaise } from "../booking/money";
 import { bookingIcs } from "./ics";
 import type { Email } from "./send";
 
@@ -34,6 +35,8 @@ const esc = (s: string) =>
 /** Everything the templates say about a booking, worked out once. */
 export function bookingView(b: BookingRow, siteUrl: string, testMode: boolean) {
   const pkg = PACKAGES.find((p) => p.id === b.packageId) as Package;
+  const advance = b.total > b.amount;
+  const due = duePaise(b);
   const duo = pkg.format === "duo";
   const blue = b.blueName || b.name.split(" ")[0];
   const red = b.redName || "Player Red";
@@ -49,7 +52,16 @@ export function bookingView(b: BookingRow, siteUrl: string, testMode: boolean) {
     whenLong: `${d.long}, ${time}`,
     whenShort: `${d.short}, ${timeLabel(b.start)}`,
     time,
+    /** Paid online (full price or the advance). */
     amount: formatINR(b.amount / 100),
+    /** Paid an advance; the rest at the counter. */
+    advance,
+    total: formatINR(b.total / 100),
+    /** Paise still due at the counter (0 once the owner has recorded it). */
+    due,
+    dueText: formatINR(due / 100),
+    /** The counter part of an advance booking, paid or not. */
+    balanceText: formatINR((b.total - b.amount) / 100),
     loadout: `${pkg.loadout.length} guns · ${totalPellets(pkg)} pellets`,
     calendarUrl: googleCalendarHref({ ...b, title: pkg.name }),
     logo: `${siteUrl}/apple-icon.png`,
@@ -61,7 +73,7 @@ export type BookingView = ReturnType<typeof bookingView>;
 
 // ------------------------------------------------------------------ building blocks
 
-function layout(v: BookingView, preheader: string, body: string) {
+function layout(v: Pick<BookingView, "test" | "logo">, preheader: string, body: string) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">
@@ -126,7 +138,11 @@ export function confirmationEmail(v: BookingView): Email {
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         ${row("When", `<strong>${esc(dateLabel(b.date).long)}</strong><br>${esc(v.time)}`)}
         ${row("Loadout", esc(v.loadout))}
-        ${row("Paid", esc(v.amount))}
+        ${
+          v.advance
+            ? `${row("Paid", `${esc(v.amount)} advance`)}${row("At counter", `<strong style="color:${C.redDeep};">${esc(v.balanceText)}</strong> <span style="color:${C.mute};font-size:12px;">cash / UPI / card</span>`)}`
+            : row("Paid", esc(v.amount))
+        }
         ${row("Where", `<a href="${mapsHref}" style="color:${C.paperInk};">${esc(SITE.area)}</a>`)}
       </table>
     </td></tr>
@@ -140,7 +156,9 @@ export function confirmationEmail(v: BookingView): Email {
   ${button(v.calendarUrl, "Add to Google Calendar", true)}${button(mapsHref, "Directions", false)}
 </td></tr>
 <tr><td style="background:${C.paper};padding:8px 24px 28px;font:14px/1.6 ${SANS};color:${C.mute};">
-  Need to move your slot? Call or <a href="${whatsappHref(`Hi Trix Arena, about my booking ${b.code}`)}" style="color:${C.paperInk};">WhatsApp us</a> at least 24 hours before. Online bookings can't be cancelled.<br>
+  Need to move your slot? Call or <a href="${whatsappHref(`Hi Trix Arena, about my booking ${b.code}`)}" style="color:${C.paperInk};">WhatsApp us</a> at least 24 hours before. ${
+    v.advance ? "The advance is non-refundable." : "Online bookings can't be cancelled."
+  }<br>
   A calendar file (.ics) is attached if you use Apple or Outlook calendar.
 </td></tr>`;
 
@@ -148,21 +166,28 @@ export function confirmationEmail(v: BookingView): Email {
   return {
     to: b.email,
     subject: `${v.test ? "[TEST] " : ""}Lane booked: ${pkg.name}, ${v.whenShort} · ${b.code}`,
-    html: layout(v, `${pkg.name} · ${v.whenLong} · ${b.code}`, body),
+    html: layout(
+      v,
+      `${pkg.name} · ${v.whenLong} · ${b.code}${v.advance ? ` · ${v.balanceText} at the counter` : ""}`,
+      body,
+    ),
     text: [
       `Lane booked. ${v.test ? "(TEST booking, no real money)" : ""}`,
       ``,
       `${pkg.name}: ${v.players}`,
       `When: ${v.whenLong}`,
       `Loadout: ${v.loadout}`,
-      `Paid: ${v.amount}`,
+      v.advance ? `Paid: ${v.amount} advance` : `Paid: ${v.amount}`,
+      ...(v.advance ? [`To pay at the counter: ${v.balanceText} (cash / UPI / card)`] : []),
       `Where: ${SITE.name}, ${SITE.address}`,
       `Booking code: ${b.code}`,
       ``,
       `Arrive 10 minutes early for the safety briefing.`,
       `Add to Google Calendar: ${v.calendarUrl}`,
       `Directions: ${mapsHref}`,
-      `To move your slot, call or WhatsApp ${SITE.phone.primary} at least 24 hours before.`,
+      `To move your slot, call or WhatsApp ${SITE.phone.primary} at least 24 hours before.${
+        v.advance ? " The advance is non-refundable." : ""
+      }`,
     ].join("\n"),
     replyTo: SITE.email,
     attachments: [
@@ -225,7 +250,8 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
     ${row("Name", esc(b.name))}
     ${row("Phone", `<a href="tel:+91${b.phone}" style="color:${C.paperInk};">${esc(phone)}</a> · <a href="https://wa.me/91${b.phone}" style="color:${C.paperInk};">WhatsApp</a>`)}
     ${row("Email", `<a href="mailto:${esc(b.email)}" style="color:${C.paperInk};">${esc(b.email)}</a>`)}
-    ${row("Paid", `${esc(v.amount)} <span style="color:${C.mute};font-size:12px;">${esc(b.paymentId ?? "")}</span>`)}
+    ${row("Paid", `${esc(v.amount)}${v.advance ? " advance" : ""} <span style="color:${C.mute};font-size:12px;">${esc(b.paymentId ?? "")}</span>`)}
+    ${v.advance ? row("Due", `<strong style="color:${C.redDeep};">${esc(v.balanceText)} at the counter</strong>`) : ""}
   </table>
   <p style="margin:16px 0 0;font:13px/1.6 ${SANS};color:${C.mute};">${
     inCalendar
@@ -235,13 +261,17 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
 </td></tr>`;
   return {
     to,
-    subject: `${v.test ? "[TEST] " : ""}New booking · ${v.whenShort} · ${pkg.name} · ${v.amount}`,
+    subject: `${v.test ? "[TEST] " : ""}New booking · ${v.whenShort} · ${pkg.name} · ${
+      v.advance ? `${v.amount} advance, ${v.balanceText} due` : v.amount
+    }`,
     html: layout(v, `${b.name} · ${phone} · ${b.code}`, body),
-    text: `New booking ${b.code}\n${v.whenLong}\n${pkg.name}: ${v.players}\n${b.name} · ${phone} · ${b.email}\nPaid ${v.amount} (${b.paymentId ?? ""})`,
+    text: `New booking ${b.code}\n${v.whenLong}\n${pkg.name}: ${v.players}\n${b.name} · ${phone} · ${b.email}\nPaid ${v.amount}${
+      v.advance ? ` advance; ${v.balanceText} due at the counter` : ""
+    } (${b.paymentId ?? ""})`,
   };
 }
 
-export function ownerConflictEmail(v: BookingView, to: string[], refundId: string | null, upi = false): Email {
+export function ownerConflictEmail(v: BookingView, to: string[], refundId: string | null): Email {
   const { b, pkg } = v;
   const body = `
 <tr><td style="background:${C.paper};padding:24px;">
@@ -251,9 +281,7 @@ export function ownerConflictEmail(v: BookingView, to: string[], refundId: strin
   ${
     refundId
       ? `A full refund (${esc(v.amount)}, ${esc(refundId)}) was started automatically. Nothing to do.`
-      : upi
-        ? `It was a direct UPI payment (UTR <strong>${esc(b.utr ?? "")}</strong>). Check it arrived, then call the customer: move them to another time, or send the ${esc(v.amount)} back from your UPI app.`
-        : `The automatic refund didn't go through. Please refund ${esc(v.amount)} for payment <strong>${esc(b.paymentId ?? "")}</strong> from the Razorpay dashboard.`
+      : `The automatic refund didn't go through. Please refund ${esc(v.amount)} for payment <strong>${esc(b.paymentId ?? "")}</strong> from the Razorpay dashboard.`
   }</p>
   <p style="margin:12px 0 0;font:14px/1.6 ${SANS};color:${C.mute};">Customer: ${esc(formatPhone(b.phone))} · ${esc(b.email)}</p>
 </td></tr>`;
@@ -262,59 +290,118 @@ export function ownerConflictEmail(v: BookingView, to: string[], refundId: strin
     subject: `${v.test ? "[TEST] " : ""}${refundId ? "Refunded" : "REFUND NEEDED"}: late payment ${b.code} · ${v.amount}`,
     html: layout(v, `Late payment for ${v.whenShort}`, body),
     text: `${b.name} paid ${v.amount} for ${pkg.name} (${v.whenLong}) after the hold ended; slot was full. ${
-      refundId
-        ? `Refund ${refundId} started.`
-        : upi
-          ? `Direct UPI, UTR ${b.utr}: call them to move the slot or send the money back.`
-          : `Refund payment ${b.paymentId} from the Razorpay dashboard.`
+      refundId ? `Refund ${refundId} started.` : `Refund payment ${b.paymentId} from the Razorpay dashboard.`
     }`,
   };
 }
 
-// ------------------------------------------------------------------ direct UPI
+// ------------------------------------------------------------------ owner changed it in the calendar
 
-/** Owner: a visitor says they paid by UPI. Check the app, then verify on the owner page. */
-export function ownerUpiCheckEmail(v: BookingView, to: string[], ownerUrl: string): Email {
+/** Customer: the range moved their booking (the owner dragged the calendar event). */
+export function rescheduledEmail(v: BookingView, was: { date: string; start: string }): Email {
   const { b, pkg } = v;
-  const phone = formatPhone(b.phone);
+  const before = `${dateLabel(was.date).long}, ${timeLabel(was.start)}`;
   const body = `
-<tr><td style="background:${C.paper};padding:24px;">
-  <div style="font:700 10px/1 ${MONO};letter-spacing:2px;text-transform:uppercase;color:${C.redDeep};">Check your UPI app</div>
-  <div style="margin-top:8px;font:800 28px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">${esc(v.amount)} from ${esc(b.name)}?</div>
-  <p style="margin:10px 0 0;font:14px/1.6 ${SANS};color:${C.mute};">They say they've paid for this booking. The lane is held for them. Look in your UPI app for this payment, then verify it (or reject it if it never arrived).</p>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
-    ${row("Amount", `<strong>${esc(v.amount)}</strong>`)}
-    ${row("Note", `<strong>${esc(b.code)}</strong>`)}
-    ${row("UTR", `<strong>${esc(b.utr ?? "")}</strong>`)}
-    ${row("When", esc(v.whenLong))}
-    ${row("Package", esc(pkg.name))}
-    ${row("Name", esc(b.name))}
-    ${row("Phone", `<a href="tel:+91${b.phone}" style="color:${C.paperInk};">${esc(phone)}</a> · <a href="https://wa.me/91${b.phone}" style="color:${C.paperInk};">WhatsApp</a>`)}
+<tr><td style="background:${C.paper};padding:28px 24px 8px;">
+  <div style="font:800 32px/1 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">New time for your lane.</div>
+  <p style="margin:10px 0 0;font:15px/1.55 ${SANS};color:${C.mute};">Trix Arena has moved your booking <strong>${esc(b.code)}</strong>. Same booking, same code, new slot:</p>
+</td></tr>
+<tr><td style="background:${C.paper};padding:16px 24px 8px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.line};background:#f6f1e7;">
+    <tr><td style="padding:16px 20px 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        ${row("Now", `<strong>${esc(dateLabel(b.date).long)}</strong><br>${esc(v.time)}`)}
+        ${row("Was", `<span style="text-decoration:line-through;color:${C.mute};">${esc(before)}</span>`)}
+        ${row("Package", esc(pkg.name))}
+        ${row("Code", `<strong>${esc(b.code)}</strong>`)}
+      </table>
+    </td></tr>
   </table>
-  <div style="margin-top:18px;">${ownerUrl ? button(ownerUrl, "Open payments to verify", true) : ""}</div>
-</td></tr>`;
-  return {
-    to,
-    subject: `Verify UPI ${v.amount} · ${b.code} · ${b.name} · ${v.whenShort}`,
-    html: layout(v, `UTR ${b.utr} · ${v.amount} · ${b.code}`, body),
-    text: `Check your UPI app for ${v.amount} (note ${b.code}, UTR ${b.utr}) from ${b.name} ${phone}, for ${pkg.name} on ${v.whenLong}. Verify or reject: ${ownerUrl}`,
-  };
-}
-
-/** Customer: the owner couldn't find their UPI payment, so the booking was let go. */
-export function upiRejectedEmail(v: BookingView): Email {
-  const { b, pkg } = v;
-  const body = `
-<tr><td style="background:${C.paper};padding:28px 24px;">
-  <div style="font:800 30px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">We couldn't find your payment.</div>
-  <p style="margin:14px 0 0;font:15px/1.6 ${SANS};color:${C.mute};">Your booking <strong>${esc(b.code)}</strong> for ${esc(pkg.name)} on ${esc(v.whenLong)} wasn't confirmed: no UPI payment of ${esc(v.amount)} with that reference reached us. If money did leave your account, WhatsApp us the payment screenshot and we'll sort it out straight away.</p>
-  <div style="margin-top:18px;">${button(whatsappHref(`Hi Trix Arena, about my booking ${b.code} (UTR ${b.utr ?? ""})`), "WhatsApp us", true)}${button(v.bookUrl, "Book again", false)}</div>
+</td></tr>
+<tr><td style="background:${C.paper};padding:16px 24px 4px;">
+  ${button(v.calendarUrl, "Add new time to Google Calendar", true)}${button(mapsHref, "Directions", false)}
+</td></tr>
+<tr><td style="background:${C.paper};padding:8px 24px 28px;font:14px/1.6 ${SANS};color:${C.mute};">
+  Doesn't work for you? <a href="${whatsappHref(`Hi Trix Arena, about the new time for my booking ${b.code}`)}" style="color:${C.paperInk};">WhatsApp us</a> or call ${esc(SITE.phone.primary)} and we'll sort it out.<br>
+  An updated calendar file (.ics) is attached for Apple or Outlook calendar.
 </td></tr>`;
   return {
     to: b.email,
-    subject: `Booking ${b.code} not confirmed: payment not found · Trix Arena`,
-    html: layout(v, `We couldn't find your UPI payment for ${b.code}`, body),
-    text: `Your booking ${b.code} (${pkg.name}, ${v.whenLong}) wasn't confirmed: we couldn't find a UPI payment of ${v.amount} with that reference. If money left your account, WhatsApp us: ${whatsappHref(`About my booking ${b.code}`)}`,
+    subject: `${v.test ? "[TEST] " : ""}Booking moved: ${pkg.name}, now ${v.whenShort} · ${b.code}`,
+    html: layout(v, `Now ${v.whenLong} (was ${before}) · ${b.code}`, body),
+    text: [
+      `Trix Arena has moved your booking ${b.code}.`,
+      ``,
+      `Now: ${v.whenLong}`,
+      `Was: ${before}`,
+      `${pkg.name}: ${v.players}`,
+      ``,
+      `Doesn't work for you? WhatsApp or call ${SITE.phone.primary}.`,
+      `Add to Google Calendar: ${v.calendarUrl}`,
+    ].join("\n"),
     replyTo: SITE.email,
+    attachments: [
+      {
+        filename: `trix-arena-${b.code}.ics`,
+        contentType: "text/calendar; charset=utf-8; method=PUBLISH",
+        content: bookingIcs({
+          id: b.id,
+          code: b.code,
+          date: b.date,
+          start: b.start,
+          end: b.end,
+          title: `Trix Arena · ${pkg.name}`,
+          description: `Booking ${b.code} · ${pkg.name} · ${v.players}. Arrive 10 minutes early for the safety briefing. ${SITE.phone.primary}`,
+        }),
+      },
+    ],
+  };
+}
+
+/** Customer: the range cancelled their booking (the owner deleted the calendar event). */
+export function cancelledEmail(v: BookingView): Email {
+  const { b, pkg } = v;
+  const paid = b.provider !== "mock";
+  const money = paid
+    ? `If you paid online, we'll be in touch about your ${esc(v.amount)}. You can also WhatsApp us.`
+    : `Questions? WhatsApp us.`;
+  const body = `
+<tr><td style="background:${C.paper};padding:28px 24px;">
+  <div style="font:800 30px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">Your booking has been cancelled.</div>
+  <p style="margin:14px 0 0;font:15px/1.6 ${SANS};color:${C.mute};">Trix Arena has cancelled booking <strong>${esc(b.code)}</strong> for ${esc(pkg.name)} on ${esc(v.whenLong)}. ${money}</p>
+  <p style="margin:14px 0 18px;font:15px/1.6 ${SANS};color:${C.mute};">Want another slot? Pick a time and it's yours:</p>
+  ${button(v.bookUrl, "Book another time", true)}${button(whatsappHref(`Hi Trix Arena, about my cancelled booking ${b.code}`), "WhatsApp us", false)}
+</td></tr>`;
+  return {
+    to: b.email,
+    subject: `${v.test ? "[TEST] " : ""}Booking cancelled: ${pkg.name}, ${v.whenShort} · ${b.code}`,
+    html: layout(v, `Booking ${b.code} for ${v.whenShort} has been cancelled`, body),
+    text: `Trix Arena has cancelled booking ${b.code} (${pkg.name}, ${v.whenLong}). ${
+      paid ? `If you paid online, we'll be in touch about your ${v.amount}.` : ""
+    } WhatsApp us: ${whatsappHref(`About my cancelled booking ${b.code}`)} · Book another time: ${v.bookUrl}`,
+    replyTo: SITE.email,
+  };
+}
+
+// ------------------------------------------------------------------ owner page login
+
+/** Owner: a link to set (first time) or reset the owner page password. */
+export function ownerPasswordEmail(to: string, link: string, siteUrl: string, firstTime: boolean): Email {
+  const title = firstTime ? "Set your owner page password" : "Reset your owner page password";
+  const body = `
+<tr><td style="background:${C.paper};padding:28px 24px;">
+  <div style="font:700 10px/1 ${MONO};letter-spacing:2px;text-transform:uppercase;color:${C.redDeep};">Owner page</div>
+  <div style="margin-top:8px;font:800 28px/1.05 ${DISPLAY};text-transform:uppercase;color:${C.paperInk};">${esc(title)}</div>
+  <p style="margin:12px 0 18px;font:15px/1.6 ${SANS};color:${C.mute};">Tap the button to choose a ${firstTime ? "" : "new "}password for the bookings page. The link works for 30 minutes, once. ${
+    firstTime ? "" : "Your old password stops working, and every device is signed out."
+  }</p>
+  ${button(link, firstTime ? "Set password" : "Reset password", true)}
+  <p style="margin:18px 0 0;font:13px/1.6 ${SANS};color:${C.mute};">Didn't ask for this? Ignore this email: nothing changes unless the button is used.</p>
+</td></tr>`;
+  return {
+    to,
+    subject: `${title} · Trix Arena`,
+    html: layout({ test: false, logo: `${siteUrl}/apple-icon.png` }, title, body),
+    text: `${title}: ${link}\nThe link works for 30 minutes, once. Didn't ask for this? Ignore this email.`,
   };
 }

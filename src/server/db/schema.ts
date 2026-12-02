@@ -10,11 +10,11 @@ const tz = { withTimezone: true } as const;
  *   held ──paid──▶ confirmed ──owner deletes event──▶ cancelled
  *     │
  *     ├─back / closed──▶ released
- *     ├─paid after the hold, lane gone──▶ conflict (auto-refund)
- *     └─UPI: UTR entered──▶ pending ──owner verifies──▶ confirmed
- *                                    └─owner rejects──▶ rejected
- * (A UPI hold that expired without a UTR can still be verified by the owner, from the
- * booking code in the payment note, if a lane is free.)
+ *     └─paid after the hold, lane gone──▶ conflict (auto-refund)
+ *
+ * Money: `amount` is what was paid online (the full price, or an advance), `total` the
+ * package price. The difference is due at the counter until the owner records it on the
+ * owner page (`balanceCollectedAt` + how it was paid).
  */
 export const bookings = pgTable(
   "bookings",
@@ -22,13 +22,19 @@ export const bookings = pgTable(
     id: text("id").primaryKey(),
     code: text("code").notNull().unique(),
     status: text("status", {
-      enum: ["held", "pending", "confirmed", "released", "conflict", "cancelled", "rejected"],
+      enum: ["held", "confirmed", "released", "conflict", "cancelled"],
     }).notNull(),
 
     packageId: text("package_id").notNull(),
     people: integer("people").notNull(),
-    /** In paise. */
+    /** In paise: paid online (full price or advance). */
     amount: integer("amount").notNull(),
+    /** In paise: the package price. total − amount is due at the counter. */
+    total: integer("total").notNull(),
+    /** The owner took the balance at the counter: when, and how. */
+    balanceCollectedAt: timestamp("balance_collected_at", tz),
+    /** cash, or online at the counter (UPI / QR / card). */
+    balanceMethod: text("balance_method", { enum: ["cash", "online"] }),
 
     /** IST calendar date and "HH:MM" times; the owner can move them from the calendar. */
     date: text("date").notNull(),
@@ -42,13 +48,10 @@ export const bookings = pgTable(
     redName: text("red_name"),
 
     holdExpiresAt: timestamp("hold_expires_at", tz).notNull(),
-    provider: text("provider", { enum: ["mock", "razorpay", "upi"] }).notNull(),
+    provider: text("provider", { enum: ["mock", "razorpay"] }).notNull(),
     orderId: text("order_id").unique(),
     paymentId: text("payment_id"),
     refundId: text("refund_id"),
-    /** UPI: the 12-digit UPI reference (UTR) the visitor entered, and when. */
-    utr: text("utr").unique(),
-    utrAt: timestamp("utr_at", tz),
 
     /** Side effects, done once each (see effects.ts). */
     calendarEventId: text("calendar_event_id"),
@@ -70,3 +73,21 @@ export const bookings = pgTable(
 
 export type BookingRow = typeof bookings.$inferSelect;
 export type NewBookingRow = typeof bookings.$inferInsert;
+
+/**
+ * The owner page's login: one row ("owner"). Only a salted scrypt hash of the password is
+ * kept. `version` goes up on every password change or reset, which signs out every
+ * session and kills older reset links.
+ */
+export const ownerAuth = pgTable("owner_auth", {
+  id: text("id").primaryKey(),
+  passwordHash: text("password_hash"),
+  version: integer("version").notNull().default(0),
+  resetSentAt: timestamp("reset_sent_at", tz),
+  updatedAt: timestamp("updated_at", tz)
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export type OwnerAuthRow = typeof ownerAuth.$inferSelect;

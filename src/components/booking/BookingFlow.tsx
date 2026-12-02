@@ -85,8 +85,8 @@ export function BookingFlow({
   const [hold, setHold] = useState<HoldResponse | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [checkout, setCheckout] = useState(false);
-  const [utr, setUtr] = useState("");
-  const [utrError, setUtrError] = useState<string>();
+  /** ₹ advance to pay now; undefined = pay in full (the default). */
+  const [advance, setAdvance] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -128,19 +128,13 @@ export function BookingFlow({
   };
 
   const onExpire = useCallback(() => {
-    // direct UPI: they may already have paid in their app, so stay put; the server still
-    // takes the UTR after the hold if a lane is free
-    if (hold?.payment.provider === "upi") {
-      setNotice("Your hold time is up. Already paid? Enter the UTR anyway: if a lane is still free, it's yours.");
-      return;
-    }
     setCheckout(false);
     setNotice("Your 10-minute hold ran out, so the lane went back on the board. Pick a time again.");
     setStart(undefined);
     setDays(null);
     setHold(null);
     setStep("slot");
-  }, [hold?.payment.provider]);
+  }, []);
 
   const next = async () => {
     setNotice(null);
@@ -160,10 +154,15 @@ export function BookingFlow({
       try {
         const { consent: _c, ...customer } = parsed.data;
         void _c;
-        const h = await bookingApi.hold({ packageId: pkg.id, date, start, customer, consent: true });
+        const h = await bookingApi.hold({
+          packageId: pkg.id,
+          date,
+          start,
+          customer,
+          consent: true,
+          ...(advance ? { advance } : {}),
+        });
         setHold(h);
-        setUtr("");
-        setUtrError(undefined);
         setStep("pay");
       } catch (err) {
         toSlot(err instanceof BookingError ? err.message : "Something went wrong. Try again.");
@@ -171,9 +170,7 @@ export function BookingFlow({
         setBusy(false);
       }
     } else if (step === "pay" && hold) {
-      if (hold.payment.provider === "upi") void submitUtr();
-      else if (hold.payment.provider === "razorpay") void payWithRazorpay();
-      else setCheckout(true);
+      void startPayment(hold);
     }
   };
 
@@ -188,12 +185,49 @@ export function BookingFlow({
     }
   };
 
+  /**
+   * Pay. The hold's order is for the amount chosen when it was made; if the visitor has
+   * since picked another option (full ↔ advance), swap the hold for one with the new
+   * amount first (same lane, new order), then open the checkout.
+   */
+  const startPayment = async (current: HoldResponse) => {
+    if (!pkg || !date || !start || !details) return;
+    let h = current;
+    if (h.advance !== advance) {
+      setBusy(true);
+      setNotice(null);
+      try {
+        await bookingApi.release(h.bookingId);
+        const { consent: _c, ...customer } = details;
+        void _c;
+        h = await bookingApi.hold({
+          packageId: pkg.id,
+          date,
+          start,
+          customer,
+          consent: true,
+          ...(advance ? { advance } : {}),
+        });
+        setHold(h);
+      } catch (err) {
+        toSlot(err instanceof BookingError ? err.message : "Something went wrong. Try again.");
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    if (h.payment.provider === "razorpay") await payWithRazorpay(h);
+    else setCheckout(true);
+  };
+
   /** The gateway said "paid": the server verifies it and confirms the lane. */
-  const confirmPayment = async (payment: { orderId: string; paymentId: string; signature: string }) => {
-    if (!hold) return;
+  const confirmPayment = async (
+    h: HoldResponse,
+    payment: { orderId: string; paymentId: string; signature: string },
+  ) => {
     setBusy(true);
     try {
-      const b = await bookingApi.confirm({ bookingId: hold.bookingId, payment });
+      const b = await bookingApi.confirm({ bookingId: h.bookingId, payment });
       setBooking(b);
       setCheckout(false);
       setStep("done");
@@ -213,32 +247,11 @@ export function BookingFlow({
     }
   };
 
-  /** Direct UPI: send the UPI reference; the lane is theirs, the owner confirms the money. */
-  const submitUtr = async () => {
-    if (!hold) return;
-    setBusy(true);
-    setUtrError(undefined);
-    try {
-      const b = await bookingApi.utr({ bookingId: hold.bookingId, utr });
-      setBooking(b);
-      setStep("done");
-      sfx("bell", { gain: 0.5 });
-    } catch (err) {
-      if (err instanceof BookingError && err.code === "refunded") toSlot(err.message);
-      else if (err instanceof BookingError && err.code === "invalid") setUtrError(err.message);
-      else
-        setNotice(
-          "We couldn't send that just now. Don't pay again: try once more, or WhatsApp us your UTR and booking code.",
-        );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   /** Test checkout (no gateway configured, local only). */
   const pay = (method: string) =>
-    confirmPayment({
-      orderId: hold?.payment.orderId ?? "",
+    hold &&
+    confirmPayment(hold, {
+      orderId: hold.payment.orderId,
       paymentId: `pay_mock_${method.slice(0, 4).toLowerCase()}${Date.now().toString(36)}`,
       signature: "mock",
     });
@@ -248,9 +261,8 @@ export function BookingFlow({
    * <dialog> (the drawer) would cover and make inert, so the drawer steps down to a
    * non-modal dialog while checkout is open and back up afterwards.
    */
-  const payWithRazorpay = async () => {
-    if (!hold || !pkg || !date || !start || !details || hold.payment.provider !== "razorpay" || !hold.payment.keyId)
-      return;
+  const payWithRazorpay = async (hold: HoldResponse) => {
+    if (!pkg || !date || !start || !details || hold.payment.provider !== "razorpay" || !hold.payment.keyId) return;
     setBusy(true);
     setNotice(null);
     const dlg = root.current?.closest("dialog");
@@ -265,11 +277,13 @@ export function BookingFlow({
         keyId: hold.payment.keyId,
         orderId: hold.payment.orderId,
         amount: hold.amount,
-        description: `${pkg.name} · ${dateLabel(date).short}, ${timeLabel(start)}`,
+        description: `${pkg.name} · ${dateLabel(date).short}, ${timeLabel(start)}${
+          hold.advance ? ` · advance (${formatINR((hold.total - hold.amount) / 100)} at the counter)` : ""
+        }`,
         prefill: { name: details.name, email: details.email, contact: `+91${details.phone}` },
         timeout: (new Date(hold.holdExpiresAt).getTime() - Date.now()) / 1000,
       });
-      if (result.kind === "paid") await confirmPayment(result);
+      if (result.kind === "paid") await confirmPayment(hold, result);
       else if (result.failed) setNotice("Payment didn't go through. Your lane is still held, so try again.");
     } catch {
       setNotice("Couldn't open the payment window. Check your connection and try again.");
@@ -289,21 +303,18 @@ export function BookingFlow({
     ((step === "experience" && !!packageId) ||
       (step === "slot" && !!date && !!start) ||
       step === "details" ||
-      (step === "pay" && !!hold && (hold.payment.provider !== "upi" || /^\d{12}$/.test(utr.replace(/\s+/g, "")))));
+      (step === "pay" && !!hold));
   const cta =
     step === "pay" && pkg
-      ? hold?.payment.provider === "upi"
-        ? busy
-          ? "Sending…"
-          : "I've paid · Confirm"
+      ? advance
+        ? `Pay ${formatINR(advance)} advance`
         : `Pay ${formatINR(pkg.price)}`
       : step === "details"
         ? busy
           ? "Holding your lane…"
           : "Hold lane & review"
         : "Continue";
-  const title =
-    step === "done" ? (booking?.status === "pending" ? "Booking received" : "You're booked") : STEPS[stepIndex].title;
+  const title = step === "done" ? "You're booked" : STEPS[stepIndex].title;
   const summary = [pkg?.name, date && dateLabel(date).short, start && timeLabel(start)].filter(Boolean).join(" · ");
 
   return (
@@ -389,13 +400,8 @@ export function BookingFlow({
             details={details}
             expiresAt={hold.holdExpiresAt}
             onExpire={onExpire}
-            upi={hold.payment.provider === "upi" ? hold.payment : undefined}
-            utr={utr}
-            utrError={utrError}
-            onUtr={(v) => {
-              setUtr(v);
-              setUtrError(undefined);
-            }}
+            advance={advance}
+            onAdvance={setAdvance}
           />
         )}
         {step === "done" && booking && (
@@ -405,7 +411,6 @@ export function BookingFlow({
               hold?.payment.provider === "mock" ||
               (hold?.payment.provider === "razorpay" && !!hold.payment.keyId?.startsWith("rzp_test_"))
             }
-            utr={hold?.payment.provider === "upi" ? utr.replace(/\s+/g, "") : undefined}
           />
         )}
       </div>
@@ -451,7 +456,7 @@ export function BookingFlow({
 
       {checkout && hold && pkg && (
         <MockCheckout
-          amount={pkg.price}
+          amount={hold.amount / 100}
           busy={busy}
           onPay={pay}
           onFail={() => {

@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import QRCode from "qrcode";
-import { ClockIcon, WhatsAppIcon } from "@/components/ui/icons";
+import { ClockIcon } from "@/components/ui/icons";
 import { formatINR, type Package } from "@/content/packages";
+import { advanceChoices } from "@/lib/booking/config";
 import { formatPhone, type Details } from "@/lib/booking/schema";
-import { whatsappHref } from "@/lib/contact";
 import { dateLabel, timeRange } from "@/lib/booking/slots";
-import { Field } from "./Field";
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return (
@@ -50,95 +48,59 @@ export function HoldTimer({ expiresAt, onExpire }: { expiresAt: string; onExpire
   );
 }
 
-export type UpiPayment = { uri: string; code: string; payeeName: string };
-
 /**
- * Direct UPI: a QR (laptops: scan with the phone) and an "open UPI app" button (phones),
- * both carrying the exact amount and the booking code as the note; then the UTR box.
+ * Pay in full (default) or an advance now and the rest at the counter. The radio cards
+ * show both halves of the money, so nobody is surprised at the range.
  */
-function UpiPay({
-  pkg,
-  upi,
-  utr,
-  utrError,
-  onUtr,
-  when,
+function PayOptions({
+  price,
+  advance,
+  onChange,
 }: {
-  pkg: Package;
-  upi: UpiPayment;
-  utr: string;
-  utrError?: string;
-  onUtr: (v: string) => void;
-  when: string;
+  price: number;
+  advance?: number;
+  onChange: (advance?: number) => void;
 }) {
-  const [qr, setQr] = useState("");
-  useEffect(() => {
-    QRCode.toDataURL(upi.uri, { margin: 1, width: 360, errorCorrectionLevel: "M" }).then(setQr);
-  }, [upi.uri]);
-  const help = whatsappHref(
-    `Hi Trix Arena, I've paid ${formatINR(pkg.price)} by UPI for booking ${upi.code} (${pkg.name}, ${when}).${
-      utr ? ` UTR: ${utr}` : " I can't find the UTR, screenshot attached."
-    }`,
-  );
+  const options = [
+    { value: undefined, title: "Pay in full", now: price, note: "Nothing to pay at the range" },
+    ...advanceChoices(price).map((a) => ({
+      value: a,
+      title: `${formatINR(a)} advance`,
+      now: a,
+      note: `${formatINR(price - a)} at the counter`,
+    })),
+  ];
   return (
-    <section aria-label="Pay by UPI" className="flex flex-col gap-5 border border-blue/30 bg-blue/[0.04] p-4 sm:p-5">
-      <div>
-        <span className="eyebrow text-blue">Step 1 · Pay {formatINR(pkg.price)} by UPI</span>
-        <p className="mt-1.5 text-sm text-mute">
-          Amount and note <span className="data text-bone">{upi.code}</span> are filled in for you. Keep them as they
-          are.
-        </p>
-      </div>
-      <a
-        href={upi.uri}
-        className="flex h-13 items-center justify-center gap-2 bg-blue px-5 font-sans text-[0.95rem] font-semibold tracking-[0.06em] text-ink uppercase lg:hidden"
-      >
-        Pay {formatINR(pkg.price)} with UPI app
-      </a>
-      <div className="flex items-center gap-4">
-        {qr ? (
-          // eslint-disable-next-line @next/next/no-img-element -- generated data URL
-          <img
-            src={qr}
-            alt={`UPI QR for ${formatINR(pkg.price)}, note ${upi.code}`}
-            className="size-36 shrink-0 bg-white p-1.5 sm:size-44"
-          />
-        ) : (
-          <span className="size-36 shrink-0 animate-pulse bg-ink-3 sm:size-44" />
-        )}
-        <p className="text-sm text-mute">
-          <span className="hidden lg:inline">Scan with any UPI app on your phone: GPay, PhonePe, Paytm, BHIM.</span>
-          <span className="lg:hidden">Or scan this from another phone.</span>
-          <br />
-          <span className="mt-2 inline-block text-bone">Paying {upi.payeeName}</span>
-        </p>
-      </div>
-
-      <div className="border-t border-steel/60 pt-4">
-        <span className="eyebrow text-blue">Step 2 · Tell us it&apos;s paid</span>
-        <Field
-          id="utr"
-          label="UPI Ref No. / UTR (12 digits)"
-          className="mt-3"
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={16}
-          placeholder="e.g. 431234567890"
-          value={utr}
-          onChange={(e) => onUtr(e.target.value.replace(/[^\d\s]/g, ""))}
-          error={utrError}
-          hint="In your UPI app, open this payment: it's the 12-digit UPI Ref No. (also called UTR)."
-        />
-        <a
-          href={help}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-3 inline-flex items-center gap-2 text-sm text-bone underline decoration-steel underline-offset-4"
-        >
-          <WhatsAppIcon className="size-4" /> Paid but stuck? WhatsApp us
-        </a>
-      </div>
-    </section>
+    <fieldset className="flex min-w-0 flex-col gap-2.5">
+      <legend className="eyebrow mb-3 text-bone">How do you want to pay?</legend>
+      {options.map((o) => {
+        const on = advance === o.value;
+        return (
+          <label
+            key={o.value ?? "full"}
+            className={`flex cursor-pointer items-center gap-3.5 border px-4 py-3.5 outline-offset-3 transition-colors has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-blue ${
+              on ? "border-red bg-ink-3" : "border-steel bg-ink-2 hover:border-bone/40"
+            }`}
+          >
+            <input type="radio" name="pay" checked={on} onChange={() => onChange(o.value)} className="sr-only" />
+            <span
+              aria-hidden
+              className={`flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${on ? "border-red" : "border-steel"}`}
+            >
+              {on && <span className="size-2 rounded-full bg-red" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-bone">{o.title}</span>
+              <span className="block text-sm text-mute">{o.note}</span>
+            </span>
+            <span className="data text-right text-lg text-bone">
+              {formatINR(o.now)}
+              <span className="block text-[0.65rem] text-mute">now</span>
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
   );
 }
 
@@ -150,10 +112,8 @@ export function StepPay({
   details,
   expiresAt,
   onExpire,
-  upi,
-  utr = "",
-  utrError,
-  onUtr,
+  advance,
+  onAdvance,
 }: {
   pkg: Package;
   date: string;
@@ -161,10 +121,9 @@ export function StepPay({
   details: Details;
   expiresAt: string;
   onExpire: () => void;
-  upi?: UpiPayment;
-  utr?: string;
-  utrError?: string;
-  onUtr?: (v: string) => void;
+  /** ₹ advance chosen; undefined = pay in full. */
+  advance?: number;
+  onAdvance: (advance?: number) => void;
 }) {
   const players =
     pkg.format === "duo"
@@ -188,27 +147,18 @@ export function StepPay({
         />
         <Row k="Total" v={<span className="data text-2xl">{formatINR(pkg.price)}</span>} />
       </dl>
-      {upi && onUtr ? (
-        <>
-          <UpiPay
-            pkg={pkg}
-            upi={upi}
-            utr={utr}
-            utrError={utrError}
-            onUtr={onUtr}
-            when={`${dateLabel(date).short}, ${timeRange(start)}`}
-          />
-          <p className="text-xs text-mute">
-            Your lane is yours as soon as you enter the UTR; the range confirms the payment shortly after (12 noon – 9
-            PM). Free reschedule up to 24 hours before; no online cancellations.
-          </p>
-        </>
-      ) : (
-        <p className="text-xs text-mute">
-          Full payment now, securely through Razorpay (UPI, cards, netbanking). Free reschedule up to 24 hours before;
-          no online cancellations.
-        </p>
-      )}
+      <PayOptions price={pkg.price} advance={advance} onChange={onAdvance} />
+      {advance ? (
+        <dl className="border border-steel/60 bg-ink-2 px-4">
+          <Row k="Pay now" v={<span className="data text-lg">{formatINR(advance)}</span>} />
+          <Row k="At the counter" v={<span className="data text-lg text-red">{formatINR(pkg.price - advance)}</span>} />
+        </dl>
+      ) : null}
+      <p className="text-xs text-mute">
+        {advance
+          ? `Pay ${formatINR(advance)} now through Razorpay (UPI, cards, netbanking) and ${formatINR(pkg.price - advance)} at the counter (cash, UPI or card). The advance is non-refundable. Need to move your slot? Call or WhatsApp us at least 24 hours before.`
+          : "Full payment now, securely through Razorpay (UPI, cards, netbanking). Need to move your slot? Call or WhatsApp us at least 24 hours before. No online cancellations."}
+      </p>
     </div>
   );
 }
