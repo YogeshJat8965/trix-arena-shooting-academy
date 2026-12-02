@@ -69,5 +69,40 @@ export const collectRequestSchema = z.object({
   method: z.enum(["cash", "online"]).nullable(),
 });
 
+/**
+ * POST /api/owner/create: a booking the owner adds by hand (walk-in, phone, franchise).
+ * Money in rupees. Phone and email are optional (a franchise may have neither).
+ */
+export const deskBookingSchema = z
+  .object({
+    key: z.string().min(1).max(128),
+    packageId: z.string().min(1).max(40),
+    date: isoDate,
+    start: slotTime,
+    name: z.string().trim().min(2, "Enter a name").max(60, "That's a long name. Shorten it a little."),
+    phone: z
+      .string()
+      .transform(normalisePhone)
+      .pipe(z.string().regex(/^([6-9]\d{9})?$/, "Enter a 10-digit Indian mobile number, or leave it empty"))
+      .optional()
+      .default(""),
+    email: z
+      .union([z.email("Enter a valid email address, or leave it empty"), z.literal("")])
+      .optional()
+      .default(""),
+    blueName: z.string().trim().max(24).optional(),
+    redName: z.string().trim().max(24).optional(),
+    note: z.string().trim().max(120, "Keep the note under 120 characters").optional().default(""),
+    price: z.number().int().min(0, "Price can't be negative").max(100_000),
+    paid: z.number().int().min(0, "Paid can't be negative"),
+    paidVia: z.enum(["cash", "online"]).nullable(),
+  })
+  .refine((v) => v.paid <= v.price, { message: "Paid can't be more than the price", path: ["paid"] })
+  .refine((v) => v.paid > 0 === (v.paidVia !== null), {
+    message: "Pick how it was paid (Cash / Online), or set paid to 0",
+    path: ["paidVia"],
+  });
+export type DeskBookingInput = z.input<typeof deskBookingSchema>;
+
 /** POST /api/booking/release */
 export const releaseRequestSchema = z.object({ bookingId: z.string().min(8).max(64) });

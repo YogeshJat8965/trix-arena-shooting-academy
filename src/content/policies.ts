@@ -49,7 +49,7 @@ export const TERMS: Policy = {
       id: "who-we-are",
       heading: "Who we are",
       body: [
-        `This website is run by ${SITE.name} ("Trix Arena", "we", "us"), ${SITE.address}. We run supervised recreational shooting sessions with airguns and CO₂ guns at our range.`,
+        `This website is run by ${SITE.name} ("Trix Arena", "we", "us"), [${SITE.address}](${SITE.mapsUrl}). We run supervised recreational shooting sessions with airguns and CO₂ guns at our range.`,
         "We don't sell guns, pellets or any other goods, and nothing is shipped. Everything you buy on this site is a session delivered in person, at the range, at the time you book.",
       ],
     },
@@ -145,7 +145,7 @@ export const PRIVACY: Policy = {
       id: "overview",
       heading: "Who is responsible",
       body: [
-        `${SITE.name}, ${SITE.address}, is responsible for the personal data described here. We handle it in line with Indian law, including the Digital Personal Data Protection Act, 2023.`,
+        `${SITE.name}, [${SITE.address}](${SITE.mapsUrl}), is responsible for the personal data described here. We handle it in line with Indian law, including the Digital Personal Data Protection Act, 2023.`,
       ],
     },
     {
@@ -231,7 +231,7 @@ export const PRIVACY: Policy = {
     {
       id: "contact",
       heading: "Contact for privacy questions",
-      body: [`${SITE.name}, ${SITE.address}. Email ${SITE.email}, phone ${SITE.phone.primary}.`],
+      body: [`${SITE.name}, [${SITE.address}](${SITE.mapsUrl}). Email ${SITE.email}, phone ${SITE.phone.primary}.`],
     },
   ],
 };

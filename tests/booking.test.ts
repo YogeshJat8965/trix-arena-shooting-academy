@@ -39,6 +39,7 @@ import {
   releaseBooking,
 } from "@/server/booking/service";
 import { db } from "@/server/db";
+import { migrateTestDb } from "./pg";
 import { bookings } from "@/server/db/schema";
 
 const T0 = new Date("2026-12-01T06:30:00Z"); // Tue 1 Dec 2026, 12:00 IST
@@ -76,12 +77,7 @@ const outcome = (p: Promise<unknown>) =>
 const slot = async (start: string, now = T0, date = DATE) =>
   (await getAvailability(now)).find((d) => d.date === date)!.slots.find((s) => s.start === start)!;
 
-beforeAll(async () => {
-  if (process.env.TEST_DATABASE_URL) {
-    const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-    await migrate(await db(), { migrationsFolder: "drizzle" });
-  }
-});
+beforeAll(migrateTestDb);
 beforeEach(async () => {
   await (await db()).delete(bookings);
   sent.length = 0;
@@ -107,6 +103,15 @@ describe("booking engine", () => {
     expect(customer.attachments?.[0].content).toContain("DTSTART:20261203T093000Z");
     expect(owner.to).toEqual(["owner@trix.test"]);
     expect(owner.subject).toContain("New booking");
+    // one-tap WhatsApp: the customer's chat with the confirmation typed, and a share to the team group
+    const toCustomer = owner.html.match(/href="(https:\/\/wa\.me\/919876543210\?text=[^"]+)"/)![1];
+    const toGroup = owner.html.match(/href="(https:\/\/wa\.me\/\?text=[^"]+)"/)![1];
+    const customerText = decodeURIComponent(toCustomer.split("text=")[1]);
+    expect(customerText).toContain("your Trix Arena booking is confirmed ✅");
+    expect(customerText).toContain(`Booking code: ${b.code}`);
+    expect(customerText).toContain("Couple Date · Rahul vs Priya");
+    expect(decodeURIComponent(toGroup.split("text=")[1])).toMatch(new RegExp(`^🎯 New booking · ${b.code}\n`));
+    expect(owner.text).toContain("WhatsApp the customer: https://wa.me/919876543210?text=");
   });
 
   it("availability counts live holds; expired holds free up by themselves", async () => {
@@ -165,7 +170,7 @@ describe("booking engine", () => {
     const cases: [unknown, string][] = [
       [req({ packageId: "nope" }), "invalid"],
       [req({ start: "15:30" }), "invalid"],
-      [req({ date: "2026-12-30" }), "invalid"], // beyond 14 days
+      [req({ date: "2027-12-01" }), "invalid"], // beyond a year
       [req({ date: "2026-11-30" }), "invalid"], // yesterday
       [req({ date: "2026-12-01", start: "12:00" }), "slot_full"], // inside the 30-minute cutoff
       [{ ...base, consent: false }, "invalid"],
@@ -174,6 +179,54 @@ describe("booking engine", () => {
       ["garbage", "invalid"],
     ];
     for (const [input, code] of cases) expect(await outcome(holdBooking(input, { now: T0 }))).toBe(code);
+  });
+
+  it("IST midnight: the date strip, today's slots and the year window roll over at 12:00 AM IST", async () => {
+    const beforeMidnight = new Date("2026-12-02T18:29:00Z"); // Wed 2 Dec, 11:59 PM IST
+    const afterMidnight = new Date("2026-12-02T18:31:00Z"); // Thu 3 Dec, 12:01 AM IST
+    const a = await getAvailability(beforeMidnight);
+    const b = await getAvailability(afterMidnight);
+    expect([a[0].date, a.at(-1)!.date, a.length]).toEqual(["2026-12-02", "2026-12-15", 14]);
+    expect([b[0].date, b.at(-1)!.date, b.length]).toEqual(["2026-12-03", "2026-12-16", 14]);
+    expect(a[0].slots.every((s) => s.status === "past")).toBe(true); // 11:59 PM: nothing left today
+    expect(b[0].slots.every((s) => s.status !== "past")).toBe(true); // a new day, all open
+
+    const at3Dec = (start: string, now: Date) => holdBooking({ ...req(), date: "2026-12-03", start }, { now });
+    expect(await outcome(at3Dec("12:00", afterMidnight))).toBe("ok");
+    expect(await outcome(holdBooking({ ...req(), date: "2026-12-02", start: "20:00" }, { now: afterMidnight }))).toBe(
+      "invalid", // yesterday
+    );
+    // a year ahead: the last bookable day rolls over at midnight too
+    expect(await outcome(holdBooking({ ...req(), date: "2027-12-02" }, { now: beforeMidnight }))).toBe("invalid"); // day 366
+    expect(await outcome(holdBooking({ ...req(), date: "2027-12-02" }, { now: afterMidnight }))).toBe("ok"); // now day 365
+  });
+
+  it("a year ahead: book any day up to 365 days out; months load on their own", async () => {
+    expect(await outcome(holdBooking({ ...req(), date: "2027-03-15" }, { now: T0 }))).toBe("ok");
+    expect(await outcome(holdBooking({ ...req(), date: "2027-11-30" }, { now: T0 }))).toBe("ok"); // day 365
+    expect(await outcome(holdBooking({ ...req(), date: "2027-12-01" }, { now: T0 }))).toBe("invalid"); // day 366
+
+    // the calendar view asks a month at a time
+    const march = await getAvailability(T0, undefined, { from: "2027-03-01", days: 31 });
+    expect([march.length, march[0].date, march.at(-1)!.date]).toEqual([31, "2027-03-01", "2027-03-31"]);
+    expect(march.find((d) => d.date === "2027-03-15")!.slots.find((s) => s.start === "15:00")!.lanesLeft).toBe(3);
+    // the last month is cut at the last bookable day
+    const nov = await getAvailability(T0, undefined, { from: "2027-11-01", days: 30 });
+    expect(nov.at(-1)!.date).toBe("2027-11-30");
+    // only real ranges
+    const bad = (range: { from: string; days: number }) => outcome(getAvailability(T0, undefined, range));
+    expect(await bad({ from: "2026-11-30", days: 5 })).toBe("invalid"); // yesterday
+    expect(await bad({ from: "2027-12-01", days: 5 })).toBe("invalid"); // past the year
+    expect(await bad({ from: "2027-01-01", days: 90 })).toBe("invalid"); // too many days at once
+    expect(await bad({ from: "1/1/2027", days: 5 })).toBe("invalid");
+  });
+
+  it("same-day cutoff: bookable until exactly 30 minutes before the slot", async () => {
+    const ist = (hhmm: string) => new Date(`2026-12-03T${hhmm}:00+05:30`);
+    const today = (now: Date) => holdBooking({ ...req(), date: "2026-12-03", start: "15:00" }, { now });
+    expect(await outcome(today(ist("14:30")))).toBe("ok");
+    expect(await outcome(today(ist("14:31")))).toBe("slot_full");
+    expect(await outcome(today(ist("15:10")))).toBe("slot_full");
   });
 
   it("limits how many lanes one visitor can hold at once", async () => {
@@ -286,6 +339,26 @@ describe("with Razorpay (fake gateway)", () => {
       status: "conflict",
     });
     expect(calls.find((c) => c.path === "/v1/payments/pay_late_adv/refund")?.body).toMatchObject({ amount: 50_000 });
+  });
+
+  it("browser confirm and webhook at the same moment: one booking, one set of emails", async () => {
+    const h = await holdBooking(req(), { now: T0 });
+    const payment = {
+      orderId: h.payment.orderId,
+      paymentId: "pay_same",
+      signature: hmac(SECRET, `${h.payment.orderId}|pay_same`),
+    };
+    const results = await Promise.all([
+      confirmBooking({ bookingId: h.bookingId, payment }, at(1)),
+      razorpayWebhook(...webhook(h.payment.orderId, "pay_same", 320_000), at(1)),
+      razorpayWebhook(...webhook(h.payment.orderId, "pay_same", 320_000, "order.paid"), at(1)),
+      confirmBooking({ bookingId: h.bookingId, payment }, at(1)),
+    ]);
+    expect(results.every((r) => (r as { status?: string }).status === "confirmed")).toBe(true);
+    await new Promise((r) => setTimeout(r, 200)); // let effects settle
+    expect(sent.filter((m) => m.subject.includes("Lane booked"))).toHaveLength(1);
+    expect(sent.filter((m) => m.subject.includes("New booking"))).toHaveLength(1);
+    expect(await slot("15:00", at(2))).toMatchObject({ lanesLeft: 3 });
   });
 
   it("the webhook alone confirms a booking when the visitor closed the tab", async () => {

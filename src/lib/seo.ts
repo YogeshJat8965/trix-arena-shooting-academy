@@ -34,7 +34,7 @@ export function localBusinessJsonLd() {
     description: SITE.description,
     url: SITE_URL,
     logo: `${SITE_URL}/brand/badge.svg`,
-    image: `${SITE_URL}/og.png`,
+    image: `${SITE_URL}/og.jpg`,
     telephone: SITE.phone.primary.replace(/\s+/g, ""),
     email: SITE.email,
     priceRange: `₹${Math.min(...prices).toLocaleString("en-IN")}–₹${Math.max(...prices).toLocaleString("en-IN")}`,
@@ -72,7 +72,9 @@ export function localBusinessJsonLd() {
 
 export const DEFAULT_TITLE = "Trix Arena Shooting Academy | Airgun range in Dhanori, Pune";
 export const OG_IMAGE = {
-  url: "/og.png",
+  // JPEG, ~90 KB: WhatsApp skips link previews whose image is much over 300 KB
+  url: "/og.jpg",
+  type: "image/jpeg",
   width: 1200,
   height: 630,
   alt: "Trix Arena: your aim, your game, your bragging rights",

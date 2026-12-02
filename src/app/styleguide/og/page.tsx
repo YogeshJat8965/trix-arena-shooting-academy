@@ -18,7 +18,7 @@ const HOLES: Hole[] = [
 
 /**
  * The link-preview image (WhatsApp, Instagram, search). `npm run og` screenshots #og
- * at 1200×630 into public/og.png. Built from the real components, so it matches the site.
+ * at 1200×630 into public/og.jpg. Built from the real components, so it matches the site.
  */
 export default function OgImage() {
   return (

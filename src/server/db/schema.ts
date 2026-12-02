@@ -12,9 +12,13 @@ const tz = { withTimezone: true } as const;
  *     ├─back / closed──▶ released
  *     └─paid after the hold, lane gone──▶ conflict (auto-refund)
  *
- * Money: `amount` is what was paid online (the full price, or an advance), `total` the
- * package price. The difference is due at the counter until the owner records it on the
- * owner page (`balanceCollectedAt` + how it was paid).
+ * Money: `amount` is what was paid when booking (online on the website, or cash/online at
+ * the desk for an entry the owner added: `paidVia`), `total` the price. The difference is
+ * due at the counter until the owner records it on the owner page (`balanceCollectedAt` +
+ * how it was paid).
+ *
+ * provider "admin" = added by hand on the owner page (walk-in, phone, franchise): starts
+ * confirmed, takes a lane like any booking, gets a calendar event, no emails.
  */
 export const bookings = pgTable(
   "bookings",
@@ -27,7 +31,7 @@ export const bookings = pgTable(
 
     packageId: text("package_id").notNull(),
     people: integer("people").notNull(),
-    /** In paise: paid online (full price or advance). */
+    /** In paise: paid when booking (online on the website; cash/online at the desk). */
     amount: integer("amount").notNull(),
     /** In paise: the package price. total − amount is due at the counter. */
     total: integer("total").notNull(),
@@ -48,7 +52,11 @@ export const bookings = pgTable(
     redName: text("red_name"),
 
     holdExpiresAt: timestamp("hold_expires_at", tz).notNull(),
-    provider: text("provider", { enum: ["mock", "razorpay"] }).notNull(),
+    provider: text("provider", { enum: ["mock", "razorpay", "admin"] }).notNull(),
+    /** Desk entries: how `amount` was paid (null = nothing paid yet). Website: Razorpay. */
+    paidVia: text("paid_via", { enum: ["cash", "online"] }),
+    /** Desk entries: the owner's note ("Franchise: …", "Walk-in"). */
+    note: text("note"),
     orderId: text("order_id").unique(),
     paymentId: text("payment_id"),
     refundId: text("refund_id"),

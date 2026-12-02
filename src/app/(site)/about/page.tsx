@@ -123,9 +123,16 @@ export default function AboutPage() {
           <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <Card title="Visit">
               <ul className="flex flex-col gap-4 text-bone">
-                <li className="flex gap-3">
-                  <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" />
-                  {SITE.address}
+                <li>
+                  <a
+                    href={mapsHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex gap-3 underline decoration-steel underline-offset-4 hover:text-red"
+                  >
+                    <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" />
+                    {SITE.address}
+                  </a>
                 </li>
                 <li className="flex flex-wrap items-center gap-3">
                   <ClockIcon className="size-5 shrink-0 text-mute" />
@@ -175,7 +182,14 @@ export default function AboutPage() {
             <Card title={ABOUT.contact.business}>
               <div className="text-bone">
                 <p>{SITE.name}</p>
-                <p className="text-mute">{SITE.address}</p>
+                <a
+                  href={mapsHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-mute underline decoration-steel underline-offset-4 hover:text-red"
+                >
+                  {SITE.address}
+                </a>
                 <p className="mt-3 text-sm text-mute">{ABOUT.contact.payments}</p>
               </div>
               <ul className="mt-auto flex flex-col gap-2">

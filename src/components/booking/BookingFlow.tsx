@@ -96,16 +96,22 @@ export function BookingFlow({
   const pkg = useMemo(() => LIVE.find((p) => p.id === packageId), [packageId]);
   const stepIndex = STEPS.findIndex((s) => s.id === step);
 
-  // availability: fetched when the slot step needs it (and refetched after a clash)
+  // availability: fetched as soon as the booking opens (while the visitor picks a
+  // package), so the slot step shows straight away; refetched if it's over a minute old
+  // when they get there, and after a clash
+  const daysAt = useRef(0);
   useEffect(() => {
-    if (step !== "slot" || days) return;
+    if (step !== "experience" && step !== "slot") return;
+    if (days && (step !== "slot" || Date.now() - daysAt.current < 60_000)) return;
     let live = true;
     bookingApi
       .availability()
       .then((res) => {
         if (!live) return;
+        daysAt.current = Date.now();
         setDays(res);
-        setDate((d) => (d && res.some((x) => x.date === d) ? d : firstOpenDate(res)));
+        // keep the chosen day: one in the strip, or a later one picked from the calendar
+        setDate((d) => (d && (res.some((x) => x.date === d) || d > res[res.length - 1].date) ? d : firstOpenDate(res)));
       })
       .catch(() => live && setNotice("Couldn't load the lanes. Check your connection and try again."));
     return () => {

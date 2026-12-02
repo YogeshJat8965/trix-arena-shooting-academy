@@ -7,3 +7,11 @@
 
 [build.environment]
   NODE_VERSION = "22"
+
+# One address for the site: the default *.netlify.app name redirects to the domain
+# (branch and preview deploys have their own names and aren't affected).
+[[redirects]]
+  from = "https://trix-arena-shooting-academy.netlify.app/*"
+  to = "https://trixarena.in/:splat"
+  status = 301
+  force = true

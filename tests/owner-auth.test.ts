@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingError } from "@/lib/booking/types";
 import type { Email } from "@/server/email/send";
 
@@ -7,7 +7,8 @@ import type { Email } from "@/server/email/send";
  * login lockout, password change signing out other devices.
  */
 const { sent } = vi.hoisted(() => {
-  process.env.BOOKING_PGLITE_DIR = "memory://";
+  if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  else process.env.BOOKING_PGLITE_DIR = "memory://";
   process.env.OWNER_EMAIL = "trixshootingacademy@outlook.com";
   process.env.OWNER_KEY = "secret-owner-link";
   process.env.BOOKING_SECRET = "auth-test-secret";
@@ -22,7 +23,8 @@ vi.mock("@/server/email/send", () => ({
 
 import { ownerBookings } from "@/server/booking/service";
 import { db } from "@/server/db";
-import { ownerAuth } from "@/server/db/schema";
+import { migrateTestDb } from "./pg";
+import { bookings, ownerAuth } from "@/server/db/schema";
 import { assertOwnerSession, ownerChange, ownerForgot, ownerLogin, ownerReset, ownerStatus } from "@/server/owner-auth";
 
 const KEY = "secret-owner-link";
@@ -37,8 +39,10 @@ const code = async (p: Promise<unknown>) => (await outcome(p)).split(":")[0];
 const lastLink = () => sent.at(-1)!.text!.match(/https?:\/\/\S+/)![0];
 const tokenOf = (link: string) => decodeURIComponent(new URL(link).searchParams.get("reset")!);
 
+beforeAll(migrateTestDb);
 beforeEach(async () => {
   await (await db()).delete(ownerAuth);
+  await (await db()).delete(bookings);
   sent.length = 0;
 });
 

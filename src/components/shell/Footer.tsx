@@ -35,9 +35,16 @@ export function Footer() {
 
           <Col title="Visit">
             <ul className="flex flex-col gap-4 text-bone">
-              <li className="flex gap-3">
-                <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" />
-                <span>{SITE.address}</span>
+              <li>
+                <a
+                  href={mapsHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex gap-3 underline decoration-steel underline-offset-4 hover:text-red"
+                >
+                  <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" />
+                  <span>{SITE.address}</span>
+                </a>
               </li>
               <li className="flex gap-3">
                 <ClockIcon className="mt-0.5 size-5 shrink-0 text-mute" />

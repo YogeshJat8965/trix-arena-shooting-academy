@@ -63,15 +63,30 @@ export function Visit() {
 
         {/* range card */}
         <div data-reveal="up" className="metal relative overflow-hidden border border-ink-3">
-          <div className="blueprint-grid relative flex h-40 items-center justify-center overflow-hidden border-b border-ink-3">
-            <Reticle className="w-36 text-blue/70" />
+          <a
+            href={mapsHref}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open Trix Arena in Google Maps"
+            className="blueprint-grid group/map relative flex h-40 items-center justify-center overflow-hidden border-b border-ink-3"
+          >
+            <Reticle className="w-36 text-blue/70 transition-transform duration-500 ease-snap group-hover/map:scale-110" />
             <span className="eyebrow absolute top-3 left-4 text-blue/70">Dhanori · Pune</span>
+            <span className="eyebrow absolute right-4 bottom-3 text-[0.6rem] text-mute group-hover/map:text-bone">
+              Open in Maps ↗
+            </span>
             <span className="absolute size-2.5 rounded-full bg-red shadow-[0_0_0_6px_rgb(251_74_64/0.2)]" />
-          </div>
+          </a>
           <ul className="flex flex-col gap-4 p-6 text-bone sm:p-7">
-            <li className="flex gap-3">
-              <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" />
-              <span>{SITE.address}</span>
+            <li>
+              <a
+                href={mapsHref}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex gap-3 underline decoration-steel underline-offset-4 hover:text-red"
+              >
+                <MapPinIcon className="mt-0.5 size-5 shrink-0 text-mute" /> {SITE.address}
+              </a>
             </li>
             <li className="flex flex-wrap items-center gap-3">
               <ClockIcon className="size-5 shrink-0 text-mute" />

@@ -14,7 +14,7 @@ export const SITE = {
   phone: { primary: "+91 87701 86261", secondary: "+91 92843 00678" },
   whatsapp: "918770186261", // confirmed
   email: "hello@trixarena.in", // forwards to the owner via ImprovMX
-  mapsUrl: "https://www.google.com/maps/search/?api=1&query=Trix+Arena+Shooting+Academy+Dhanori+Pune", // TBC: exact pin
+  mapsUrl: "https://maps.app.goo.gl/x97JegTnpuLKjiZ17?g_st=iw", // exact pin, from the client (2 Dec 2026)
   instagram: "", // TBC
 } as const;
 

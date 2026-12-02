@@ -38,10 +38,18 @@ export function addDays(date: string, n: number) {
 }
 
 /** Today (IST) and the following days that can be booked. */
-export function bookingDays(now: Date, days: number = BOOKING.daysAhead) {
+/** The quick date strip: today + the next 13 days. */
+export function bookingDays(now: Date, days: number = BOOKING.stripDays) {
   const today = istNow(now).date;
   return Array.from({ length: days }, (_, i) => addDays(today, i));
 }
+
+/** The last day anyone can book online (today + a year). */
+export const lastBookableDate = (now: Date) => addDays(istNow(now).date, BOOKING.daysAhead - 1);
+
+/** Whole days from one "YYYY-MM-DD" to another. */
+export const daysBetween = (from: string, to: string) =>
+  Math.round((utc(to).getTime() - utc(from).getTime()) / 86_400_000);
 
 /** Slot starts for a day: "12:00" … "20:00". */
 export function slotStarts() {

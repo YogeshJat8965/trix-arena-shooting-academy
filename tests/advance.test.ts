@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingError, type HoldResponse } from "@/lib/booking/types";
 import type { Email } from "@/server/email/send";
 
@@ -8,7 +8,8 @@ import type { Email } from "@/server/email/send";
  * page lists bookings from the database and records the balance when it's paid.
  */
 const { sent } = vi.hoisted(() => {
-  process.env.BOOKING_PGLITE_DIR = "memory://";
+  if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  else process.env.BOOKING_PGLITE_DIR = "memory://";
   process.env.OWNER_EMAIL = "owner@trix.test";
   process.env.OWNER_KEY = "owner-test-key";
   for (const k of ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "GOOGLE_SERVICE_ACCOUNT_EMAIL", "RESEND_API_KEY"])
@@ -25,6 +26,7 @@ import { collectBalance, confirmBooking, holdBooking, ownerBookings } from "@/se
 import { ownerForgot, ownerReset } from "@/server/owner-auth";
 import { bookingEventText } from "@/server/booking/effects";
 import { db } from "@/server/db";
+import { migrateTestDb } from "./pg";
 import { bookings } from "@/server/db/schema";
 import { env } from "@/server/env";
 
@@ -55,6 +57,7 @@ const outcome = (p: Promise<unknown>) =>
     (e) => (e instanceof BookingError ? e.code : `crash: ${e}`),
   );
 
+beforeAll(migrateTestDb);
 beforeEach(async () => {
   await (await db()).delete(bookings);
   sent.length = 0;

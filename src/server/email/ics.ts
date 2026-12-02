@@ -50,6 +50,7 @@ export function bookingIcs(b: {
     `SUMMARY:${esc(b.title)}`,
     `DESCRIPTION:${esc(b.description)}`,
     `LOCATION:${esc(`${SITE.name}, ${SITE.address}`)}`,
+    `URL:${SITE.mapsUrl}`,
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
     "DESCRIPTION:Trix Arena in 2 hours",

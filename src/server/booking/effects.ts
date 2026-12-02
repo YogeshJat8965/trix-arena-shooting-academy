@@ -17,7 +17,8 @@ import { refundPayment } from "../razorpay";
  * Each step records its own success, so a failed step is retried by the sweep
  * (runPendingEffects) without repeating the ones that worked.
  */
-const isTest = (row: BookingRow, cfg: Env) => row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
+const isTest = (row: BookingRow, cfg: Env) =>
+  row.provider === "mock" || (row.provider === "razorpay" && !!cfg.razorpay?.keyId.startsWith("rzp_test_"));
 
 /**
  * Title and notes of a booking's event in the owner's calendar. A balance still due is
@@ -25,24 +26,34 @@ const isTest = (row: BookingRow, cfg: Env) => row.provider === "mock" || !!cfg.r
  */
 export function bookingEventText(row: BookingRow, cfg: Env) {
   const v = bookingView(row, cfg.siteUrl, isTest(row, cfg));
+  const desk = row.provider === "admin";
+  const paidLine = desk
+    ? row.amount > 0
+      ? `Paid ${v.amount} at the desk (${row.paidVia ?? ""})`
+      : "Nothing paid yet"
+    : v.advance
+      ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
+      : `Paid ${v.amount} online · ${row.paymentId ?? ""}`;
   return {
-    title: `${v.test ? "[TEST] " : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
+    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
     description: [
-      `${row.name} · ${formatPhone(row.phone)} · ${row.email}`,
-      `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
-      v.advance
-        ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
-        : `Paid ${v.amount} online · ${row.paymentId ?? ""}`,
-      v.advance
-        ? row.balanceCollectedAt
-          ? `Balance ${v.balanceText} paid at the counter (${row.balanceMethod ?? ""})`
-          : `DUE AT THE COUNTER: ${v.dueText}`
-        : "",
-      ``,
-      `Booked on the website. Drag this event to reschedule; delete it to cancel.`,
-    ]
-      .filter((l, i, all) => l || all[i - 1])
-      .join("\n"),
+      ...[
+        [row.name, row.phone ? formatPhone(row.phone) : "", row.email].filter(Boolean).join(" · "),
+        `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
+        desk ? `Price ${v.total}` : "",
+        paidLine,
+        v.advance
+          ? row.balanceCollectedAt
+            ? `Balance ${v.balanceText} paid at the counter (${row.balanceMethod ?? ""})`
+            : `DUE AT THE COUNTER: ${v.dueText}`
+          : "",
+        row.note ? `Note: ${row.note}` : "",
+      ].filter(Boolean),
+      "",
+      desk
+        ? "Added on the owner page. Drag this event to reschedule; delete it to cancel."
+        : "Booked on the website. Drag this event to reschedule; delete it to cancel.",
+    ].join("\n"),
   };
 }
 

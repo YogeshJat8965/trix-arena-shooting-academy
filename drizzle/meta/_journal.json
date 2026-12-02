@@ -36,6 +36,13 @@
       "when": 1796213768239,
       "tag": "0004_owner_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796223563671,
+      "tag": "0005_desk_entries",
+      "breakpoints": true
     }
   ]
 }

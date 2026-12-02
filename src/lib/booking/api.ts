@@ -10,8 +10,8 @@ import {
 
 /** What the booking UI talks to: the routes in src/app/api/booking. */
 export interface BookingApi {
-  /** Today + the next 13 days, by the server's clock. */
-  availability(): Promise<DayAvailability[]>;
+  /** Today + the next 13 days by the server's clock; or `days` days from `from` (a month view). */
+  availability(range?: { from: string; days: number }): Promise<DayAvailability[]>;
   hold(req: HoldRequest): Promise<HoldResponse>;
   confirm(req: ConfirmRequest): Promise<Booking>;
   release(bookingId: string): Promise<void>;
@@ -37,7 +37,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const bookingApi: BookingApi = {
-  availability: () => call("/api/booking/availability"),
+  availability: (range) =>
+    call(range ? `/api/booking/availability?from=${range.from}&days=${range.days}` : "/api/booking/availability"),
   hold: (req) => call("/api/booking/hold", req),
   confirm: (req) => call("/api/booking/confirm", req),
   release: async (bookingId) => {

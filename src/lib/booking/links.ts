@@ -17,7 +17,7 @@ export function googleCalendarHref(b: { date: string; start: string; end: string
     action: "TEMPLATE",
     text: `Trix Arena · ${b.title}`,
     dates: `${utcStamp(b.date, b.start)}/${utcStamp(b.date, b.end)}`,
-    details: `Booking ${b.code}. Arrive 10 minutes early for the safety briefing.`,
+    details: `Booking ${b.code}. Arrive 10 minutes early for the safety briefing.\nDirections: ${SITE.mapsUrl}`,
     location: `${SITE.name}, ${SITE.address}`,
   });
   return `https://calendar.google.com/calendar/render?${q.toString()}`;

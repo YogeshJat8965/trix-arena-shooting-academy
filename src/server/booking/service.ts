@@ -8,10 +8,21 @@ import { BOOKING, BOOKINGS_ENABLED, advanceChoices } from "@/lib/booking/config"
 import {
   collectRequestSchema,
   confirmRequestSchema,
+  deskBookingSchema,
   holdRequestSchema,
   releaseRequestSchema,
 } from "@/lib/booking/schema";
-import { addDays, bookingDays, isBookable, istNow, slotEnd, slotStarts, toMinutes } from "@/lib/booking/slots";
+import {
+  addDays,
+  bookingDays,
+  daysBetween,
+  isBookable,
+  istNow,
+  lastBookableDate,
+  slotEnd,
+  slotStarts,
+  toMinutes,
+} from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
 import { getEvent, listEvents, updateBookingEvent } from "../calendar";
 import { db, type DB } from "../db";
@@ -92,7 +103,14 @@ export const clearCalendarCache = () => calendarCache.clear();
  * read fresh (maxAgeMs 0) right before taking a lane. If Google is unreachable the
  * last known state (or none) is used, so a calendar outage never stops bookings.
  */
-async function calendarFor(from: string, to: string, maxAgeMs: number, now = new Date()): Promise<CalendarState> {
+async function calendarFor(
+  from: string,
+  to: string,
+  maxAgeMs: number,
+  now = new Date(),
+  /** Set when reading the calendar moved or cancelled a booking (the caller may re-read bookings). */
+  out?: { changed: boolean },
+): Promise<CalendarState> {
   const g = env().google;
   if (!g) return EMPTY_CALENDAR;
   const key = `${from}|${to}`;
@@ -101,7 +119,11 @@ async function calendarFor(from: string, to: string, maxAgeMs: number, now = new
   try {
     const { state, bookings: positions } = parseCalendar(await listEvents(g, from, to));
     calendarCache.set(key, { at: Date.now(), state });
-    await reconcile(from, to, positions, now).catch((err) => console.error("[calendar] reconcile failed", err));
+    const changed = await reconcile(from, to, positions, now).catch((err) => {
+      console.error("[calendar] reconcile failed", err);
+      return 0;
+    });
+    if (out && changed) out.changed = true;
     return state;
   } catch (err) {
     console.error("[calendar] read failed", err);
@@ -109,10 +131,14 @@ async function calendarFor(from: string, to: string, maxAgeMs: number, now = new
   }
 }
 
-/** Owner moved a booking event → move the booking. Deleted it → cancel the booking. */
+/**
+ * Owner moved a booking event → move the booking. Deleted it → cancel the booking.
+ * Returns how many bookings changed.
+ */
 async function reconcile(from: string, to: string, positions: BookingEventPosition[], now = new Date()) {
   const g = env().google;
-  if (!g) return;
+  if (!g) return 0;
+  let changed = 0;
   const d = await db();
   const rows = await d
     .select()
@@ -142,6 +168,7 @@ async function reconcile(from: string, to: string, positions: BookingEventPositi
         .where(and(eq(bookings.id, r.id), eq(bookings.status, "confirmed")))
         .returning();
       if (!won) continue;
+      changed++;
       console.log(`[calendar] ${r.code} cancelled from the calendar`);
       if (isUpcoming(r.date, r.start, now)) await notifyCustomer(cancelledEmail, won);
     } else if (p.date && p.start && p.end && (p.date !== r.date || p.start !== r.start || p.end !== r.end)) {
@@ -159,6 +186,7 @@ async function reconcile(from: string, to: string, positions: BookingEventPositi
         )
         .returning();
       if (!won) continue;
+      changed++;
       console.log(`[calendar] ${r.code} moved to ${p.date} ${p.start}`);
       // a new day or start time is news to the customer; stretching the end isn't
       const moved = p.date !== r.date || p.start !== r.start;
@@ -166,6 +194,7 @@ async function reconcile(from: string, to: string, positions: BookingEventPositi
         await notifyCustomer((v) => rescheduledEmail(v, { date: r.date, start: r.start }), won);
     }
   }
+  return changed;
 }
 
 /** Still ahead of us (IST)? Tidying old events out of the calendar shouldn't email anyone. */
@@ -175,6 +204,7 @@ function isUpcoming(date: string, start: string, now: Date) {
 }
 
 async function notifyCustomer(template: (v: BookingView) => Email, row: BookingRow) {
+  if (row.provider === "admin" || !row.email) return; // desk entries never email the customer
   const cfg = env();
   const testMode = row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
   await sendEmail(template(bookingView(row, cfg.siteUrl, testMode))).catch((err) =>
@@ -184,19 +214,67 @@ async function notifyCustomer(template: (v: BookingView) => Email, row: BookingR
 
 // ------------------------------------------------------------------ availability
 
-/** The date strip: today + the next 13 days (IST, by the server's clock). */
-export async function getAvailability(now = new Date()): Promise<DayAvailability[]> {
-  const days = bookingDays(now);
+/** Milliseconds spent per part of a request, for the Server-Timing header. */
+export type Timing = Record<string, number>;
+
+const timed = async <T>(timing: Timing | undefined, name: string, work: Promise<T>): Promise<T> => {
+  const t0 = performance.now();
+  try {
+    return await work;
+  } finally {
+    if (timing) timing[name] = performance.now() - t0;
+  }
+};
+
+/** Most days one availability request can ask for (a month view, padded). */
+export const MAX_RANGE_DAYS = 42;
+
+/** The days a request asks for: the quick strip by default, or `from` + `days` (a month) within the year. */
+function availabilityDays(now: Date, range?: { from?: string | null; days?: string | number | null }) {
+  if (!range?.from) return bookingDays(now);
+  const today = istNow(now).date;
+  const last = lastBookableDate(now);
+  const n = Number(range.days ?? MAX_RANGE_DAYS);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(range.from) || !Number.isInteger(n) || n < 1 || n > MAX_RANGE_DAYS)
+    throw invalid("Bad date range.");
+  if (range.from < today || range.from > last) throw invalid("Pick a date from today to a year ahead.");
+  const count = Math.min(n, daysBetween(range.from, last) + 1);
+  return Array.from({ length: count }, (_, i) => addDays(range.from!, i));
+}
+
+/**
+ * Availability for the quick date strip (today + 13 days, IST by the server's clock), or
+ * for a range within the year (a month in the calendar view). The calendar, the bookings
+ * and the leftover-effects sweep are read side by side, so the slowest of them sets the
+ * time (not their sum).
+ */
+export async function getAvailability(
+  now = new Date(),
+  timing?: Timing,
+  range?: { from?: string | null; days?: string | number | null },
+): Promise<DayAvailability[]> {
+  const days = availabilityDays(now, range);
   const from = days[0];
   const to = days[days.length - 1];
-  const calendar = await calendarFor(from, to, 30_000, now);
-  const d = await db();
-  const rows = await d
-    .select({ date: bookings.date, start: bookings.start, end: bookings.end })
-    .from(bookings)
-    .where(and(gte(bookings.date, from), lte(bookings.date, to), active(now)));
-  // finish any emails / calendar events a crashed request left undone
-  await runPendingEffects(now).catch((err) => console.error("[effects] sweep failed", err));
+  const d = await timed(timing, "db-connect", db());
+  const readRows = () =>
+    d
+      .select({ date: bookings.date, start: bookings.start, end: bookings.end })
+      .from(bookings)
+      .where(and(gte(bookings.date, from), lte(bookings.date, to), active(now)));
+  const cal = { changed: false };
+  const [calendar, firstRows] = await Promise.all([
+    timed(timing, "calendar", calendarFor(from, to, 30_000, now, cal)),
+    timed(timing, "db", readRows()),
+    // finish any emails / calendar events a crashed request left undone (at most once a minute)
+    timed(
+      timing,
+      "sweep",
+      runPendingEffects(now).catch((err) => console.error("[effects] sweep failed", err)),
+    ),
+  ]);
+  // the calendar read just moved/cancelled a booking (owner's drag): count the new positions
+  const rows = cal.changed ? await timed(timing, "db-reread", readRows()) : firstRows;
   return days.map((date) =>
     dayAvailability(
       date,
@@ -223,7 +301,7 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
 
   const pkg = activePackages(now).find((p) => p.id === req.packageId);
   if (!pkg) throw invalid("That experience isn't available right now.");
-  if (!bookingDays(now).includes(req.date) || !slotStarts().includes(req.start))
+  if (req.date < istNow(now).date || req.date > lastBookableDate(now) || !slotStarts().includes(req.start))
     throw invalid("Pick a day and time from the list.");
   if (!isBookable(req.date, req.start, now))
     throw new BookingError("slot_full", "That time has just closed for booking. Pick another.");
@@ -443,7 +521,12 @@ export type OwnerBooking = {
   name: string;
   phone: string;
   email: string;
-  /** Rupees: the package price, paid online, and still due at the counter. */
+  /** website = booked online · desk = added by the owner on this page */
+  source: "website" | "desk";
+  /** How `paid` came in: online via Razorpay (website), or cash/online at the desk. null = nothing yet. */
+  paidVia: "razorpay" | "cash" | "online" | null;
+  note: string | null;
+  /** Rupees: the price, paid when booking, and still due at the counter. */
   total: number;
   paid: number;
   due: number;
@@ -471,6 +554,9 @@ function toOwner(r: BookingRow): OwnerBooking {
     name: r.name,
     phone: r.phone,
     email: r.email,
+    source: r.provider === "admin" ? "desk" : "website",
+    paidVia: r.provider === "admin" ? (r.paidVia ?? null) : r.amount > 0 ? "razorpay" : null,
+    note: r.note,
     total: r.total / 100,
     paid: r.amount / 100,
     due: r.status === "confirmed" ? duePaise(r) / 100 : 0,
@@ -533,6 +619,112 @@ export async function collectBalance(input: unknown, session: string, now = new 
   return toOwner(row);
 }
 
+// ------------------------------------------------------------------ desk entries (owner adds by hand)
+
+/** How far ahead the owner can add a booking by hand (the website offers 14 days). */
+const DESK_DAYS_AHEAD = BOOKING.deskDaysAhead;
+
+function assertDeskDate(date: string, now: Date) {
+  const today = istNow(now).date;
+  if (date < today || date > addDays(today, DESK_DAYS_AHEAD))
+    throw invalid(`Pick a date from today to ${DESK_DAYS_AHEAD} days ahead.`);
+}
+
+/**
+ * Lanes left in every slot of one day, for the owner's "new booking" form. Unlike the
+ * website, today's earlier slots stay pickable (a walk-in written down after it started).
+ */
+export async function ownerSlots(key: string, session: string, date: string, now = new Date()) {
+  await assertOwnerSession(key, session, now);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw invalid("Bad date.");
+  assertDeskDate(date, now);
+  const calendar = await calendarFor(date, date, 0, now);
+  const d = await db();
+  const rows = await d
+    .select({ start: bookings.start, end: bookings.end })
+    .from(bookings)
+    .where(and(eq(bookings.date, date), active(now)));
+  const closed = isDayClosed(date, calendar);
+  return {
+    date,
+    closed,
+    slots: slotStarts().map((start) => ({
+      start,
+      lanesLeft: closed ? 0 : Math.max(0, BOOKING.lanes - lanesTaken(start, rows, calendar.blocks[date])),
+    })),
+  };
+}
+
+/**
+ * The owner adds a booking by hand: it takes a lane like any booking (no overbooking),
+ * goes into the calendar, and sends no emails. Price can differ from the package (a
+ * franchise rate); whatever isn't paid now shows as due at the counter.
+ */
+export async function createDeskBooking(input: unknown, session: string, now = new Date()): Promise<OwnerBooking> {
+  const parsed = deskBookingSchema.safeParse(input);
+  if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Check the details and try again.");
+  const req = parsed.data;
+  await assertOwnerSession(req.key, session, now);
+
+  const pkg = PACKAGES.find((p) => p.id === req.packageId);
+  if (!pkg) throw invalid("Pick a package.");
+  assertDeskDate(req.date, now);
+  if (!slotStarts().includes(req.start)) throw invalid("Pick a time from the list.");
+
+  const calendar = await calendarFor(req.date, req.date, 0, now);
+  if (isDayClosed(req.date, calendar)) throw new BookingError("slot_full", "The range is closed that day (calendar).");
+
+  const d = await db();
+  const row = await d.transaction(async (tx) => {
+    await lockDay(tx, req.date);
+    const taken = await tx
+      .select({ start: bookings.start, end: bookings.end })
+      .from(bookings)
+      .where(and(eq(bookings.date, req.date), active(now)));
+    if (lanesTaken(req.start, taken, calendar.blocks[req.date]) >= BOOKING.lanes)
+      throw new BookingError("slot_full", "All lanes are taken at that time. Pick another slot.");
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const [inserted] = await tx
+        .insert(bookings)
+        .values({
+          id: randomUUID(),
+          code: newCode(),
+          status: "confirmed",
+          packageId: pkg.id,
+          people: pkg.people,
+          amount: req.paid * 100,
+          total: req.price * 100,
+          paidVia: req.paid > 0 ? req.paidVia : null,
+          note: req.note || null,
+          date: req.date,
+          start: req.start,
+          end: slotEnd(req.start),
+          name: req.name,
+          phone: req.phone,
+          email: req.email.toLowerCase(),
+          blueName: req.blueName || null,
+          redName: req.redName || null,
+          holdExpiresAt: now,
+          provider: "admin",
+          createdAt: now,
+          confirmedAt: now,
+          // the owner made it: no "new booking" alert, no customer email
+          customerEmailedAt: now,
+          ownerEmailedAt: now,
+        })
+        .onConflictDoNothing({ target: bookings.code })
+        .returning();
+      if (inserted) return inserted;
+    }
+    throw new Error("Couldn't allocate a booking code");
+  });
+
+  // the calendar event (retried by the sweep if Google is down)
+  await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
+  const [fresh] = await d.select().from(bookings).where(eq(bookings.id, row.id));
+  return toOwner(fresh ?? row);
+}
+
 // ------------------------------------------------------------------ release
 
 /** The visitor stepped back from paying: free the lane now instead of in 10 minutes. */
@@ -557,9 +749,9 @@ export const syncKey = (secret = process.env.BOOKING_SECRET ?? "") =>
   secret ? createHash("sha256").update(`calendar-sync|${secret}`).digest("hex") : "";
 
 /**
- * Every 15 minutes: read the owner's calendar fresh, so a booking they moved or deleted
- * is picked up (and the customer emailed) even when nobody is on the site. Also retries
- * any booking emails / calendar events that failed earlier.
+ * Every 15 minutes: read the owner's calendar fresh (the whole bookable year), so a
+ * booking they moved or deleted is picked up (and the customer emailed) even when nobody
+ * is on the site. Also retries any booking emails / calendar events that failed earlier.
  */
 export async function syncCalendar(key: string, now = new Date()) {
   const want = syncKey();
@@ -568,5 +760,8 @@ export async function syncCalendar(key: string, now = new Date()) {
   if (!want || a.length !== b.length || !timingSafeEqual(a, b)) throw new BookingError("invalid", "Not found.");
   clearCalendarCache();
   await getAvailability(now);
+  // the rest of the year too: a booking months ahead that the owner moved or deleted
+  const today = istNow(now).date;
+  await calendarFor(addDays(today, BOOKING.stripDays), lastBookableDate(now), 0, now);
   return { ok: true };
 }

@@ -147,7 +147,11 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
               </div>
               <div className="col-span-2">
                 <dt className="eyebrow text-[0.6rem] text-paper-mute">Where</dt>
-                <dd className="data mt-0.5 text-[0.8rem]">{SITE.area}</dd>
+                <dd className="data mt-0.5 text-[0.8rem]">
+                  <a href={mapsHref} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                    {SITE.area}
+                  </a>
+                </dd>
               </div>
             </dl>
           </div>

@@ -97,7 +97,7 @@ ${
 </td></tr>
 ${body}
 <tr><td style="background:${C.ink};padding:18px 24px;font:12px/1.6 ${SANS};color:#9a9aa3;">
-  ${esc(SITE.name)} · ${esc(SITE.address)}<br>${esc(SITE.hours.label)}, ${esc(SITE.hours.days.toLowerCase())} ·
+  ${esc(SITE.name)} · <a href="${mapsHref}" style="color:#ece8e1;">${esc(SITE.address)}</a><br>${esc(SITE.hours.label)}, ${esc(SITE.hours.days.toLowerCase())} ·
   <a href="${telHref()}" style="color:#ece8e1;text-decoration:none;">${esc(SITE.phone.primary)}</a>
 </td></tr>
 </table></td></tr></table></body></html>`;
@@ -179,7 +179,7 @@ export function confirmationEmail(v: BookingView): Email {
       `Loadout: ${v.loadout}`,
       v.advance ? `Paid: ${v.amount} advance` : `Paid: ${v.amount}`,
       ...(v.advance ? [`To pay at the counter: ${v.balanceText} (cash / UPI / card)`] : []),
-      `Where: ${SITE.name}, ${SITE.address}`,
+      `Where: ${SITE.name}, ${SITE.address} (${mapsHref})`,
       `Booking code: ${b.code}`,
       ``,
       `Arrive 10 minutes early for the safety briefing.`,
@@ -235,9 +235,51 @@ export function refundEmail(v: BookingView, refunded: boolean): Email {
 
 // ------------------------------------------------------------------ owner alerts
 
+// ------------------------------------------------------------------ WhatsApp, one tap from the owner's email
+
+/** The confirmation the owner sends the customer on WhatsApp (their chat opens with it typed). */
+export function customerWhatsappText(v: BookingView) {
+  const { b, pkg } = v;
+  return [
+    `Hi ${b.name.split(" ")[0]}, your Trix Arena booking is confirmed ✅`,
+    ``,
+    `🎯 ${pkg.name}${v.duo ? ` · ${v.players}` : ""}`,
+    `📅 ${v.whenLong}`,
+    `🎟️ Booking code: ${b.code}`,
+    v.advance ? `💰 Paid ${v.amount} online · ${v.balanceText} to pay at the counter` : `💰 Paid ${v.amount} online`,
+    ``,
+    `Please arrive 10 minutes early for the safety briefing.`,
+    `📍 ${mapsHref}`,
+    ``,
+    `See you at the range! – Trix Arena`,
+  ].join("\n");
+}
+
+/** The same booking as a short note for the owner's team group. */
+export function groupWhatsappText(v: BookingView) {
+  const { b, pkg } = v;
+  return [
+    `🎯 New booking · ${b.code}`,
+    `${pkg.name}${v.duo ? ` (${v.players})` : ""}`,
+    `📅 ${v.whenLong}`,
+    `👤 ${b.name} · ${formatPhone(b.phone)}`,
+    v.advance
+      ? `💰 ${v.amount} paid online · DUE ${v.balanceText} at the counter`
+      : `💰 ${v.amount} paid online (full)`,
+  ].join("\n");
+}
+
+/** wa.me links: a number opens that chat; no number opens WhatsApp's "send to…" list (pick the group). */
+const waTo = (phone: string, text: string) => `https://wa.me/91${phone}?text=${encodeURIComponent(text)}`;
+const waShare = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`;
+const waButton = (href: string, label: string) =>
+  `<a href="${href}" style="display:inline-block;padding:13px 18px;margin:0 8px 8px 0;font:700 12px/1 ${SANS};letter-spacing:1.2px;text-transform:uppercase;text-decoration:none;background:#25d366;color:#0b1f12;">${label}</a>`;
+
 export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolean): Email {
   const { b, pkg } = v;
   const phone = formatPhone(b.phone);
+  const toCustomer = waTo(b.phone, customerWhatsappText(v));
+  const toGroup = waShare(groupWhatsappText(v));
   const body = `
 <tr><td style="background:${C.paper};padding:24px;">
   <div style="font:700 10px/1 ${MONO};letter-spacing:2px;text-transform:uppercase;color:${C.redDeep};">New online booking</div>
@@ -258,6 +300,11 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
       ? "It's in the Trix Bookings calendar. Drag the event to reschedule, delete it to cancel."
       : "Calendar sync is off, so add it to the calendar by hand."
   }</p>
+</td></tr>
+<tr><td style="background:${C.paper};padding:0 24px 24px;">
+  <div style="border-top:1px solid ${C.line};padding-top:18px;font:700 10px/1 ${MONO};letter-spacing:2px;text-transform:uppercase;color:${C.mute};">Send on WhatsApp</div>
+  <div style="margin-top:12px;">${waButton(toCustomer, `WhatsApp ${esc(b.name.split(" ")[0])}`)}${waButton(toGroup, "Share to group")}</div>
+  <p style="margin:6px 0 0;font:12px/1.6 ${SANS};color:${C.mute};">The message is typed for you: tap Send. For the group, pick your team group first.</p>
 </td></tr>`;
   return {
     to,
@@ -267,7 +314,7 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
     html: layout(v, `${b.name} · ${phone} · ${b.code}`, body),
     text: `New booking ${b.code}\n${v.whenLong}\n${pkg.name}: ${v.players}\n${b.name} · ${phone} · ${b.email}\nPaid ${v.amount}${
       v.advance ? ` advance; ${v.balanceText} due at the counter` : ""
-    } (${b.paymentId ?? ""})`,
+    } (${b.paymentId ?? ""})\n\nWhatsApp the customer: ${toCustomer}\nShare to your group: ${toGroup}`,
   };
 }
 

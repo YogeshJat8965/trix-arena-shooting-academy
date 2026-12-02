@@ -8,8 +8,11 @@ export const BOOKING = {
   firstSlotHour: 12,
   lastSlotHour: 20,
   slotMinutes: 60,
-  /** How far ahead people can book (days, including today). */
-  daysAhead: 14,
+  /** How far ahead people can book (days, including today): a year. */
+  daysAhead: 365,
+  /** The quick date strip in the booking flow (and the first availability fetch). Later
+   *  dates are picked from a month calendar, fetched a month at a time. */
+  stripDays: 14,
   /** Same-day bookings close this many minutes before the slot starts. */
   cutoffMinutes: 30,
   /** Lanes per slot = bookings per slot. Confirmed by the client: 4. */
@@ -21,6 +24,8 @@ export const BOOKING = {
    * Confirmed by the client. Advances are non-refundable (see content/policies.ts).
    */
   advanceOptions: [500, 1000],
+  /** How far ahead the owner can add a booking by hand on the owner page (days). */
+  deskDaysAhead: 365,
   /** Weekdays the range is closed, 0 = Sunday. Confirmed: open every day. */
   closedWeekdays: [] as number[],
 } as const;

@@ -11,7 +11,8 @@ import { BookingError } from "@/lib/booking/types";
  * deletions flowing back into the bookings.
  */
 const { keys, sent } = vi.hoisted(() => {
-  process.env.BOOKING_PGLITE_DIR = "memory://";
+  if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  else process.env.BOOKING_PGLITE_DIR = "memory://";
   process.env.BOOKING_SECRET = "calendar-test-secret";
   delete process.env.RAZORPAY_KEY_ID;
   delete process.env.OWNER_EMAIL;
@@ -27,12 +28,16 @@ import type { Email } from "@/server/email/send";
 import {
   clearCalendarCache,
   confirmBooking,
+  createDeskBooking,
   getAvailability,
   holdBooking,
   syncCalendar,
   syncKey,
 } from "@/server/booking/service";
+import { env } from "@/server/env";
+import { ownerForgot, ownerReset } from "@/server/owner-auth";
 import { db } from "@/server/db";
+import { migrateTestDb } from "./pg";
 import { bookings } from "@/server/db/schema";
 
 const T0 = new Date("2026-12-01T06:30:00Z"); // Tue 1 Dec 2026, 12:00 IST
@@ -112,6 +117,7 @@ beforeAll(async () => {
   });
 });
 afterAll(() => server.close());
+beforeAll(migrateTestDb);
 beforeEach(async () => {
   await (await db()).delete(bookings);
   Object.assign(google, { events: [], created: [], lookedUp: [], down: false });
@@ -280,5 +286,59 @@ describe("Google Calendar as the admin", () => {
     expect(toCustomer(b.customer.email)).toHaveLength(0);
     await syncCalendar(syncKey(), T0);
     expect(toCustomer(b.customer.email)).toHaveLength(1);
+  });
+
+  it("a desk entry goes into the calendar (DESK · …); deleting it cancels quietly", async () => {
+    const key = env().ownerKey;
+    await ownerForgot(key, T0);
+    const token = decodeURIComponent(sent.at(-1)!.text!.match(/reset=([^\s]+)/)![1]);
+    const { session } = await ownerReset(key, token, "DeskOwner2026", T0);
+    sent.length = 0;
+    const b = await createDeskBooking(
+      {
+        key,
+        packageId: "solo-shooter",
+        date: DATE,
+        start: "15:00",
+        name: "Franchise Group",
+        email: "group@example.com",
+        note: "Franchise: Skyline",
+        price: 1500,
+        paid: 500,
+        paidVia: "cash",
+      },
+      session,
+      T0,
+    );
+    expect(google.created).toHaveLength(1);
+    expect(google.created[0]).toMatchObject({
+      summary: `DESK · Solo Shooter · Franchise Group · ${b.code} · DUE ₹1,000`,
+      start: { dateTime: `${DATE}T15:00:00+05:30` },
+      extendedProperties: { private: { trixBookingId: b.id } },
+    });
+    expect(String(google.created[0].description)).toContain("Paid ₹500 at the desk (cash)");
+    expect(lanes(await day(), "15:00")).toBe(3);
+
+    google.events[0].status = "cancelled";
+    expect(lanes(await day(), "15:00")).toBe(4);
+    const [r] = await (await db()).select().from(bookings);
+    expect(r.status).toBe("cancelled");
+    expect(sent).toHaveLength(0); // desk entries never email the customer
+  });
+
+  it("the 15-minute sync covers the whole year: a booking months ahead deleted in the calendar is cancelled", async () => {
+    const far = "2027-04-10";
+    const h = await holdBooking(req("15:00", far), { now: T0 });
+    const b = await confirmBooking(
+      { bookingId: h.bookingId, payment: { orderId: h.payment.orderId, paymentId: "pay_far", signature: "mock" } },
+      T0,
+    );
+    expect(google.created.at(-1)).toMatchObject({ start: { dateTime: `${far}T15:00:00+05:30` } });
+    sent.length = 0;
+    google.events.at(-1)!.status = "cancelled";
+    await syncCalendar(syncKey(), T0);
+    const [r] = (await (await db()).select().from(bookings)).filter((x) => x.id === b.id);
+    expect(r.status).toBe("cancelled");
+    expect(toCustomer(b.customer.email).map((m) => m.subject)).toEqual([expect.stringContaining("Booking cancelled")]);
   });
 });
