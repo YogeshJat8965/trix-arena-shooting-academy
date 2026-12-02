@@ -93,7 +93,10 @@ export const deskBookingSchema = z
     blueName: z.string().trim().max(24).optional(),
     redName: z.string().trim().max(24).optional(),
     note: z.string().trim().max(120, "Keep the note under 120 characters").optional().default(""),
-    price: z.number().int().min(0, "Price can't be negative").max(100_000),
+    /** Lanes taken, for `hours` one-hour slots from `start` (e.g. 3 lanes × 3 hours = 1–4 PM). */
+    lanes: z.number().int().min(1).max(BOOKING.lanes, `At most ${BOOKING.lanes} lanes`).optional().default(1),
+    hours: z.number().int().min(1, "At least 1 hour").max(12).optional().default(1),
+    price: z.number().int().min(0, "Price can't be negative").max(1_000_000),
     paid: z.number().int().min(0, "Paid can't be negative"),
     paidVia: z.enum(["cash", "online"]).nullable(),
   })

@@ -14,13 +14,16 @@ import {
 } from "@/lib/booking/schema";
 import {
   addDays,
+  addHours,
   bookingDays,
+  closingTime,
   daysBetween,
   isBookable,
   istNow,
   lastBookableDate,
   slotEnd,
   slotStarts,
+  timeLabel,
   toMinutes,
 } from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
@@ -259,7 +262,7 @@ export async function getAvailability(
   const d = await timed(timing, "db-connect", db());
   const readRows = () =>
     d
-      .select({ date: bookings.date, start: bookings.start, end: bookings.end })
+      .select({ date: bookings.date, start: bookings.start, end: bookings.end, lanes: bookings.lanes })
       .from(bookings)
       .where(and(gte(bookings.date, from), lte(bookings.date, to), active(now)));
   const cal = { changed: false };
@@ -329,7 +332,7 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
   const row = await d.transaction(async (tx) => {
     await lockDay(tx, req.date);
     const taken = await tx
-      .select({ start: bookings.start, end: bookings.end })
+      .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
       .from(bookings)
       .where(and(eq(bookings.date, req.date), active(now)));
     if (lanesTaken(req.start, taken, calendar.blocks[req.date]) >= BOOKING.lanes)
@@ -426,7 +429,7 @@ async function finalize(id: string, paymentId: string, now: Date): Promise<Booki
     let ok = inTime(cur);
     if (!ok) {
       const others = await tx
-        .select({ start: bookings.start, end: bookings.end })
+        .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
         .from(bookings)
         .where(and(eq(bookings.date, cur.date), ne(bookings.id, cur.id), active(now)));
       ok = !isDayClosed(cur.date, calendar) && lanesTaken(cur.start, others, calendar.blocks[cur.date]) < BOOKING.lanes;
@@ -521,6 +524,9 @@ export type OwnerBooking = {
   name: string;
   phone: string;
   email: string;
+  /** Lanes taken and how many hours (website bookings: 1 × 1). */
+  lanes: number;
+  hours: number;
   /** website = booked online · desk = added by the owner on this page */
   source: "website" | "desk";
   /** How `paid` came in: online via Razorpay (website), or cash/online at the desk. null = nothing yet. */
@@ -554,6 +560,8 @@ function toOwner(r: BookingRow): OwnerBooking {
     name: r.name,
     phone: r.phone,
     email: r.email,
+    lanes: r.lanes,
+    hours: (toMinutes(r.end) - toMinutes(r.start)) / 60,
     source: r.provider === "admin" ? "desk" : "website",
     paidVia: r.provider === "admin" ? (r.paidVia ?? null) : r.amount > 0 ? "razorpay" : null,
     note: r.note,
@@ -641,7 +649,7 @@ export async function ownerSlots(key: string, session: string, date: string, now
   const calendar = await calendarFor(date, date, 0, now);
   const d = await db();
   const rows = await d
-    .select({ start: bookings.start, end: bookings.end })
+    .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
     .from(bookings)
     .where(and(eq(bookings.date, date), active(now)));
   const closed = isDayClosed(date, calendar);
@@ -670,6 +678,10 @@ export async function createDeskBooking(input: unknown, session: string, now = n
   if (!pkg) throw invalid("Pick a package.");
   assertDeskDate(req.date, now);
   if (!slotStarts().includes(req.start)) throw invalid("Pick a time from the list.");
+  const end = addHours(req.start, req.hours);
+  if (end > closingTime())
+    throw invalid(`That runs past closing. Pick fewer hours (the range closes at ${timeLabel(closingTime())}).`);
+  const span = slotStarts().filter((s) => s >= req.start && s < end);
 
   const calendar = await calendarFor(req.date, req.date, 0, now);
   if (isDayClosed(req.date, calendar)) throw new BookingError("slot_full", "The range is closed that day (calendar).");
@@ -678,11 +690,20 @@ export async function createDeskBooking(input: unknown, session: string, now = n
   const row = await d.transaction(async (tx) => {
     await lockDay(tx, req.date);
     const taken = await tx
-      .select({ start: bookings.start, end: bookings.end })
+      .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
       .from(bookings)
       .where(and(eq(bookings.date, req.date), active(now)));
-    if (lanesTaken(req.start, taken, calendar.blocks[req.date]) >= BOOKING.lanes)
-      throw new BookingError("slot_full", "All lanes are taken at that time. Pick another slot.");
+    // every hour of the span needs that many lanes free, right now (under the day lock)
+    for (const s of span) {
+      const free = BOOKING.lanes - lanesTaken(s, taken, calendar.blocks[req.date]);
+      if (free < req.lanes)
+        throw new BookingError(
+          "slot_full",
+          free <= 0
+            ? `${timeLabel(s)} is full. Pick another time.`
+            : `Only ${free} lane${free === 1 ? "" : "s"} free at ${timeLabel(s)}. Book fewer lanes or another time.`,
+        );
+    }
     for (let attempt = 0; attempt < 6; attempt++) {
       const [inserted] = await tx
         .insert(bookings)
@@ -692,13 +713,14 @@ export async function createDeskBooking(input: unknown, session: string, now = n
           status: "confirmed",
           packageId: pkg.id,
           people: pkg.people,
+          lanes: req.lanes,
           amount: req.paid * 100,
           total: req.price * 100,
           paidVia: req.paid > 0 ? req.paidVia : null,
           note: req.note || null,
           date: req.date,
           start: req.start,
-          end: slotEnd(req.start),
+          end,
           name: req.name,
           phone: req.phone,
           email: req.email.toLowerCase(),

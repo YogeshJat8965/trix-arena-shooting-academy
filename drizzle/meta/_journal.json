@@ -43,6 +43,13 @@
       "when": 1796223563671,
       "tag": "0005_desk_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796226886020,
+      "tag": "0006_booking_lanes",
+      "breakpoints": true
     }
   ]
 }

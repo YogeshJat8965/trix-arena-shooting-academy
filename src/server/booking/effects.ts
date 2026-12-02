@@ -35,11 +35,12 @@ export function bookingEventText(row: BookingRow, cfg: Env) {
       ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
       : `Paid ${v.amount} online · ${row.paymentId ?? ""}`;
   return {
-    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
+    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${row.lanes > 1 ? `${row.lanes} lanes · ` : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
     description: [
       ...[
         [row.name, row.phone ? formatPhone(row.phone) : "", row.email].filter(Boolean).join(" · "),
         `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
+        row.lanes > 1 ? `${row.lanes} lanes · ${v.time}` : "",
         desk ? `Price ${v.total}` : "",
         paidLine,
         v.advance

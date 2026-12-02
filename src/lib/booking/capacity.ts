@@ -22,7 +22,7 @@ export const EMPTY_CALENDAR: CalendarState = { closedDays: [], blocks: {} };
 
 const overlaps = (a: Occupancy, start: string, end: string) => a.start < end && a.end > start;
 
-/** Lanes taken in the slot starting at `start` (bookings count 1 each). */
+/** Lanes taken in the slot starting at `start` (each booking or calendar entry counts its `lanes`, default 1). */
 export function lanesTaken(start: string, bookings: Occupancy[], blocks: Occupancy[] = []) {
   const end = slotEnd(start);
   let n = 0;

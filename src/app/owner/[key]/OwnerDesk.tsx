@@ -192,8 +192,10 @@ export function OwnerDesk({
       )}
       {added && (
         <p role="status" className="border border-[#25d366]/50 bg-[#25d366]/10 p-3 text-sm text-bone">
-          Added <span className="data">{added.code}</span>: {added.name}, {dateLabel(added.date).short} at{" "}
-          {timeLabel(added.start)}. It&apos;s in the calendar and takes a lane on the website.
+          Added <span className="data">{added.code}</span>: {added.name}, {dateLabel(added.date).short},{" "}
+          {timeLabel(added.start)}–{timeLabel(added.end)}
+          {added.lanes > 1 ? `, ${added.lanes} lanes` : ""}. It&apos;s in the calendar and takes{" "}
+          {added.lanes > 1 ? "those lanes" : "the lane"} on the website.
         </p>
       )}
 
@@ -380,10 +382,14 @@ function BookingsTable({
                 </td>
                 <td className={`${td} ${nw} text-bone`}>
                   {dateLabel(b.date).short}
-                  <span className="data block">{timeLabel(b.start)}</span>
+                  <span className="data block">
+                    {timeLabel(b.start)}
+                    {b.hours > 1 && `–${timeLabel(b.end)}`}
+                  </span>
                 </td>
                 <td className={`${td} max-w-[170px] min-w-[110px] text-bone`}>
                   {b.packageName}
+                  {b.lanes > 1 && <span className="font-semibold text-blue"> · {b.lanes} lanes</span>}
                   {b.players !== b.name && <span className="text-mute"> · {b.players}</span>}
                 </td>
                 <td className={`${td} ${nw} data text-bone`}>

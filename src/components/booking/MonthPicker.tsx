@@ -32,7 +32,10 @@ export function MonthPicker({
   dayOf,
   onMonth,
   onPick,
+  pickAny = false,
 }: {
+  /** Owner page: every day in range stays pickable (a walk-in on a "full" today, say). */
+  pickAny?: boolean;
   month: string;
   today: string;
   last: string;
@@ -94,7 +97,7 @@ export function MonthPicker({
               </span>
             );
           const d = dayOf(date);
-          if (!d)
+          if (!d && !pickAny)
             return (
               <span
                 key={date}
@@ -103,9 +106,11 @@ export function MonthPicker({
                 {n}
               </span>
             );
-          const free = d.closed ? 0 : d.slots.filter((s) => s.status === "open" || s.status === "few").length;
-          const lanes = d.closed ? 0 : d.slots.reduce((sum, s) => sum + (s.status === "past" ? 0 : s.lanesLeft), 0);
-          const dead = free === 0;
+          const free = !d || d.closed ? 0 : d.slots.filter((s) => s.status === "open" || s.status === "few").length;
+          const lanes =
+            !d || d.closed ? 0 : d.slots.reduce((sum, s) => sum + (s.status === "past" ? 0 : s.lanesLeft), 0);
+          const dead = free === 0 && !pickAny;
+          const showDot = d && free > 0;
           const few = !dead && free <= 2;
           const on = date === selected;
           const l = dateLabel(date);
@@ -115,20 +120,20 @@ export function MonthPicker({
               type="button"
               role="radio"
               aria-checked={on}
-              aria-label={`${l.long}${d.closed ? ", closed" : dead ? ", fully booked" : `, ${free} slots free`}`}
+              aria-label={`${l.long}${d?.closed ? ", closed" : free === 0 ? ", no open slots" : `, ${free} slots free`}`}
               disabled={dead}
               onClick={() => onPick(date)}
-              title={dead ? (d.closed ? "Closed" : "Fully booked") : `${free} slots · ${lanes} lanes free`}
+              title={d?.closed ? "Closed" : free === 0 ? "No open slots" : `${free} slots · ${lanes} lanes free`}
               className={`relative flex aspect-square flex-col items-center justify-center border text-sm transition-colors ${
                 on
                   ? "border-red bg-ink-3 text-bone"
-                  : dead
+                  : dead || (pickAny && d?.closed)
                     ? "border-transparent text-steel line-through"
                     : "border-steel/60 text-bone hover:border-bone/50"
               }`}
             >
               <span className={`data ${date === today ? "underline underline-offset-4" : ""}`}>{n}</span>
-              {!dead && (
+              {showDot && (
                 <span className={`absolute bottom-1.5 size-1 rounded-full ${few ? "bg-red" : "bg-blue"}`} aria-hidden />
               )}
             </button>

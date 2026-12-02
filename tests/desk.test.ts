@@ -186,4 +186,46 @@ describe("desk entries (owner adds a booking)", () => {
     const [listed] = await ownerBookings(KEY, S, T0);
     expect(listed).toMatchObject({ id: b.id, source: "desk", note: "Franchise: Skyline", due: 1999 });
   });
+
+  it("several lanes for several hours: 3 lanes × 3 hours at 1 PM takes 1–4 PM, checked hour by hour", async () => {
+    const group = await createDeskBooking(
+      entry({ start: "13:00", lanes: 3, hours: 3, price: 15000, note: "Corporate group" }),
+      S,
+      T0,
+    );
+    expect(group).toMatchObject({ lanes: 3, hours: 3, start: "13:00", end: "16:00", total: 15000, due: 15000 });
+    for (const t of ["13:00", "14:00", "15:00"]) expect(await lanesLeft(t)).toBe(1);
+    expect(await lanesLeft("16:00")).toBe(4);
+
+    // a website booking still gets the last lane at 2 PM; then 2 PM is full
+    const web = (start: string) =>
+      holdBooking(
+        {
+          packageId: "solo-shooter",
+          date: DATE,
+          start,
+          customer: { name: "Web Guest", phone: "9876543210", email: "w@x.com" },
+          consent: true,
+        },
+        { now: T0 },
+      );
+    expect(await outcome(web("14:00"))).toBe("ok");
+    expect(await outcome(web("14:00"))).toMatch(/^slot_full/);
+
+    // the desk can't squeeze in more than what's free in every hour of its span
+    expect(await outcome(createDeskBooking(entry({ start: "12:00", lanes: 2, hours: 2 }), S, T0))).toContain(
+      "Only 1 lane free at 1 PM",
+    );
+    expect(await outcome(createDeskBooking(entry({ start: "13:00", lanes: 1, hours: 2 }), S, T0))).toContain(
+      "2 PM is full", // 1 PM has a lane, but the website took 2 PM's last one
+    );
+    expect(await outcome(createDeskBooking(entry({ start: "13:00", lanes: 1 }), S, T0))).toBe("ok"); // 1 PM's last lane
+    expect(await outcome(createDeskBooking(entry({ start: "14:00", lanes: 1 }), S, T0))).toContain("2 PM is full");
+    expect(await outcome(createDeskBooking(entry({ start: "20:00", hours: 2 }), S, T0))).toContain("past closing");
+    expect(await outcome(createDeskBooking(entry({ lanes: 5 }), S, T0))).toContain("At most 4 lanes");
+
+    const [row] = (await (await db()).select().from(bookings)).filter((r) => r.id === group.id);
+    expect(bookingEventText(row, env()).title).toMatch(/^DESK · 3 lanes · Solo Shooter/);
+    expect(bookingEventText(row, env()).description).toContain("3 lanes · 1 PM – 4 PM");
+  });
 });

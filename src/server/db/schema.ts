@@ -31,6 +31,8 @@ export const bookings = pgTable(
 
     packageId: text("package_id").notNull(),
     people: integer("people").notNull(),
+    /** Lanes this booking takes for its whole start–end (website: 1; the desk can book several). */
+    lanes: integer("lanes").notNull().default(1),
     /** In paise: paid when booking (online on the website; cash/online at the desk). */
     amount: integer("amount").notNull(),
     /** In paise: the package price. total − amount is due at the counter. */

@@ -64,6 +64,15 @@ export const toMinutes = (hhmm: string) => {
   return h * 60 + m;
 };
 
+/** "HH:MM" plus whole hours ("13:00" + 3 → "16:00"). */
+export const addHours = (hhmm: string, hours: number) => {
+  const m = toMinutes(hhmm) + hours * 60;
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+};
+
+/** Closing time: the end of the last slot ("21:00"). */
+export const closingTime = () => `${pad(BOOKING.lastSlotHour + BOOKING.slotMinutes / 60)}:00`;
+
 export const slotEnd = (start: string) => {
   const m = toMinutes(start) + BOOKING.slotMinutes;
   return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
