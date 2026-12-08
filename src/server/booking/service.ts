@@ -27,7 +27,7 @@ import {
   toMinutes,
 } from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
-import { getEvent, listEvents, updateBookingEvent } from "../calendar";
+import { bookingEventsChangedSince, getEvent, listEvents, updateBookingEvent } from "../calendar";
 import { db, type DB } from "../db";
 import { bookings, type BookingRow } from "../db/schema";
 import { sendEmail, type Email } from "../email/send";
@@ -771,19 +771,28 @@ export const syncKey = (secret = process.env.BOOKING_SECRET ?? "") =>
   secret ? createHash("sha256").update(`calendar-sync|${secret}`).digest("hex") : "";
 
 /**
- * Every 15 minutes: read the owner's calendar fresh (the whole bookable year), so a
- * booking they moved or deleted is picked up (and the customer emailed) even when nobody
- * is on the site. Also retries any booking emails / calendar events that failed earlier.
+ * Every 30 minutes: if a booking event changed in the owner's calendar (moved, deleted),
+ * apply it across the whole bookable year and email the customer, even when nobody is on
+ * the site. Nothing changed (the usual case) → one Google call, the database stays asleep.
  */
 export async function syncCalendar(key: string, now = new Date()) {
   const want = syncKey();
   const a = Buffer.from(key);
   const b = Buffer.from(want);
   if (!want || a.length !== b.length || !timingSafeEqual(a, b)) throw new BookingError("invalid", "Not found.");
+  const g = env().google;
+  if (!g) return { ok: true, changed: 0 };
+  // Ask Google first (no database): did any booking event change since the last run?
+  // The database bills for every hour it's awake, so it's only woken when there's work.
+  const changed = await bookingEventsChangedSince(g, new Date(now.getTime() - SYNC_LOOKBACK_MS));
+  if (!changed) return { ok: true, changed: 0 };
   clearCalendarCache();
   await getAvailability(now);
   // the rest of the year too: a booking months ahead that the owner moved or deleted
   const today = istNow(now).date;
   await calendarFor(addDays(today, BOOKING.stripDays), lastBookableDate(now), 0, now);
-  return { ok: true };
+  return { ok: true, changed };
 }
+
+/** The scheduled sync runs every 30 minutes; look back a little further so nothing slips between runs. */
+const SYNC_LOOKBACK_MS = 40 * 60_000;

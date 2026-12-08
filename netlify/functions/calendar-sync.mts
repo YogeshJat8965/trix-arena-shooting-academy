@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 
 /**
- * Netlify scheduled function: every 15 minutes asks the site to re-read the owner's
- * Google Calendar (src/app/api/cron/calendar). That's what turns an event the owner
- * moved or deleted into a "booking moved / cancelled" email when nobody is browsing.
+ * Netlify scheduled function: every 30 minutes asks the site to check the owner's Google
+ * Calendar (src/app/api/cron/calendar). That's what turns an event the owner moved or
+ * deleted into a "booking moved / cancelled" email when nobody is browsing. It only wakes
+ * the database when a booking event actually changed (Netlify bills database hours).
  * Runs only on the published production deploy.
  */
 const calendarSync = async () => {
@@ -22,4 +23,4 @@ const calendarSync = async () => {
 
 export default calendarSync;
 
-export const config = { schedule: "*/15 * * * *" };
+export const config = { schedule: "*/30 * * * *" };

@@ -75,6 +75,30 @@ export async function listEvents(g: Google, from: string, to: string): Promise<C
   return out;
 }
 
+/**
+ * Booking events (ones this site made) changed since `since`: moved, edited or deleted.
+ * One cheap Google call, no database: the scheduled sync uses it to decide whether there
+ * is anything to apply before waking the database.
+ */
+export async function bookingEventsChangedSince(g: Google, since: Date): Promise<number> {
+  let n = 0;
+  let pageToken: string | undefined;
+  do {
+    const query = new URLSearchParams({
+      updatedMin: since.toISOString(),
+      singleEvents: "true",
+      showDeleted: "true",
+      maxResults: "2500",
+      fields: "nextPageToken,items(id,extendedProperties)",
+    });
+    if (pageToken) query.set("pageToken", pageToken);
+    const page = await call<{ items?: CalendarEvent[]; nextPageToken?: string }>(g, "/events", { query });
+    n += (page.items ?? []).filter((e) => e.extendedProperties?.private?.[BOOKING_ID_KEY]).length;
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return n;
+}
+
 export type BookingEventInput = {
   bookingId: string;
   date: string;

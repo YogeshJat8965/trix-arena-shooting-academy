@@ -83,6 +83,12 @@ beforeAll(async () => {
         return rs.end("{}");
       }
       const base = `/calendars/${encodeURIComponent(CAL_ID)}/events`;
+      if (url.pathname === base && rq.method === "GET" && url.searchParams.has("updatedMin")) {
+        // "what changed since…" (the scheduled sync's cheap first question)
+        const since = url.searchParams.get("updatedMin")!;
+        const items = google.events.filter((e) => (e as { updated?: string }).updated! >= since);
+        return rs.end(JSON.stringify({ items }));
+      }
       if (url.pathname === base && rq.method === "GET") {
         const min = Date.parse(url.searchParams.get("timeMin")!);
         const max = Date.parse(url.searchParams.get("timeMax")!);
@@ -90,7 +96,12 @@ beforeAll(async () => {
         return rs.end(JSON.stringify({ items }));
       }
       if (url.pathname === base && rq.method === "POST") {
-        const ev = { id: `ev${google.created.length + 1}`, status: "confirmed", ...JSON.parse(data) };
+        const ev = {
+          id: `ev${google.created.length + 1}`,
+          status: "confirmed",
+          updated: new Date(T0.getTime() - 3 * 3600_000).toISOString(), // made a while before the sync runs
+          ...JSON.parse(data),
+        };
         google.created.push(ev);
         google.events.push(ev);
         return rs.end(JSON.stringify(ev));
@@ -279,13 +290,28 @@ describe("Google Calendar as the admin", () => {
     expect(toCustomer(b.customer.email)).toHaveLength(0);
   });
 
-  it("the 15-minute sync picks up changes with nobody on the site, and needs its key", async () => {
+  it("the scheduled sync picks up changes with nobody on the site, and needs its key", async () => {
     const b = await paidBooking("15:00");
-    google.events[0].status = "cancelled";
+    Object.assign(google.events[0], { status: "cancelled", updated: T0.toISOString() }); // deleted just now
     expect(await outcome(syncCalendar("wrong", T0))).toBe("invalid");
     expect(toCustomer(b.customer.email)).toHaveLength(0);
-    await syncCalendar(syncKey(), T0);
+    expect(await syncCalendar(syncKey(), T0)).toEqual({ ok: true, changed: 1 });
     expect(toCustomer(b.customer.email)).toHaveLength(1);
+  });
+
+  it("when no booking event changed, the scheduled sync leaves the database asleep", async () => {
+    const b = await paidBooking("15:00");
+    // a manual walk-in added just now isn't a booking event; the booking's own event is old
+    google.events.push({
+      ...timed("walkin", "Walk-in", DATE, "17:00", "18:00"),
+      updated: T0.toISOString(),
+    } as CalendarEvent);
+    // even a booking event deleted long ago (before the look-back) isn't re-read
+    google.events[0].status = "cancelled";
+    expect(await syncCalendar(syncKey(), T0)).toEqual({ ok: true, changed: 0 });
+    const [r] = await (await db()).select().from(bookings);
+    expect(r.status).toBe("confirmed"); // untouched: the database wasn't consulted
+    expect(toCustomer(b.customer.email)).toHaveLength(0);
   });
 
   it("a desk entry goes into the calendar (DESK · …); deleting it cancels quietly", async () => {
@@ -326,7 +352,7 @@ describe("Google Calendar as the admin", () => {
     expect(sent).toHaveLength(0); // desk entries never email the customer
   });
 
-  it("the 15-minute sync covers the whole year: a booking months ahead deleted in the calendar is cancelled", async () => {
+  it("the scheduled sync covers the whole year: a booking months ahead deleted in the calendar is cancelled", async () => {
     const far = "2027-04-10";
     const h = await holdBooking(req("15:00", far), { now: T0 });
     const b = await confirmBooking(
@@ -335,7 +361,7 @@ describe("Google Calendar as the admin", () => {
     );
     expect(google.created.at(-1)).toMatchObject({ start: { dateTime: `${far}T15:00:00+05:30` } });
     sent.length = 0;
-    google.events.at(-1)!.status = "cancelled";
+    Object.assign(google.events.at(-1)!, { status: "cancelled", updated: T0.toISOString() });
     await syncCalendar(syncKey(), T0);
     const [r] = (await (await db()).select().from(bookings)).filter((x) => x.id === b.id);
     expect(r.status).toBe("cancelled");
