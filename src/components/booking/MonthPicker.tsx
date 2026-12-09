@@ -33,7 +33,10 @@ export function MonthPicker({
   onMonth,
   onPick,
   pickAny = false,
+  freeOn,
 }: {
+  /** Start times on a day that fit the booking (default: times with any lane free). */
+  freeOn?: (d: DayAvailability) => number;
   /** Owner page: every day in range stays pickable (a walk-in on a "full" today, say). */
   pickAny?: boolean;
   month: string;
@@ -106,7 +109,12 @@ export function MonthPicker({
                 {n}
               </span>
             );
-          const free = !d || d.closed ? 0 : d.slots.filter((s) => s.status === "open" || s.status === "few").length;
+          const free =
+            !d || d.closed
+              ? 0
+              : freeOn
+                ? freeOn(d)
+                : d.slots.filter((s) => s.status === "open" || s.status === "few").length;
           const lanes =
             !d || d.closed ? 0 : d.slots.reduce((sum, s) => sum + (s.status === "past" ? 0 : s.lanesLeft), 0);
           const dead = free === 0 && !pickAny;

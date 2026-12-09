@@ -407,6 +407,37 @@ describe("Google Calendar as the admin", () => {
     expect((await row(b2.id)).calendarEventId).toBeNull();
   });
 
+  it("a group of 10: one 2-hour event; dragging it moves both hours; cancelling frees both", async () => {
+    const h = await holdBooking({ ...req("15:00"), packageId: "group", people: 10 }, { now: T0 });
+    const b = await confirmBooking(
+      { bookingId: h.bookingId, payment: { orderId: h.payment.orderId, paymentId: "pay_grp", signature: "mock" } },
+      T0,
+    );
+    expect(google.created).toHaveLength(1);
+    expect(google.created[0]).toMatchObject({
+      summary: expect.stringMatching(/^\[TEST\] Group · 10 people · 5 lanes · Guest \d+ · TRX-/),
+      start: { dateTime: `${DATE}T15:00:00+05:30` },
+      end: { dateTime: `${DATE}T17:00:00+05:30` },
+    });
+    let d = await day();
+    expect([lanes(d, "15:00"), lanes(d, "16:00"), lanes(d, "17:00")]).toEqual([L - 5, L - 5, L]);
+
+    // the owner drags it to 6–8 PM: both batches move, the customer is told
+    sent.length = 0;
+    Object.assign(google.events[0], timed("ev1", String(google.created[0].summary), DATE, "18:00", "20:00"));
+    d = await day();
+    expect([lanes(d, "15:00"), lanes(d, "16:00"), lanes(d, "18:00"), lanes(d, "19:00")]).toEqual([L, L, L - 5, L - 5]);
+    expect(toCustomer(b.customer.email).map((m) => m.subject)).toEqual([expect.stringContaining("Booking moved")]);
+    expect(toCustomer(b.customer.email)[0].text).toContain("Now: Thursday, 3 December, 6 PM – 8 PM");
+
+    // cancelled on the owner page: both hours free, the event goes
+    const session = await ownerSession();
+    await cancelBooking({ key: env().ownerKey, bookingId: b.id, password: OWNER_PW }, session, T0);
+    d = await day();
+    expect([lanes(d, "18:00"), lanes(d, "19:00")]).toEqual([L, L]);
+    expect(google.deleted).toEqual(["ev1"]);
+  });
+
   it("the scheduled sync covers the whole year: a booking months ahead deleted in the calendar is cancelled", async () => {
     const far = "2027-04-10";
     const h = await holdBooking(req("15:00", far), { now: T0 });

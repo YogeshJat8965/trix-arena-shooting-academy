@@ -1,4 +1,5 @@
 import { PACKAGES } from "@/content/packages";
+import { BOOKING } from "@/lib/booking/config";
 import { SITE } from "@/content/site";
 
 /**
@@ -59,7 +60,10 @@ export function localBusinessJsonLd() {
     makesOffer: live.map((p) => ({
       "@type": "Offer",
       name: p.name,
-      description: `${p.hook} ${p.people} ${p.people > 1 ? "shooters" : "shooter"}, ${p.loadout.length} guns.`,
+      description:
+        p.format === "group"
+          ? `${p.hook} ${p.price} rupees per person, ${BOOKING.group.minPeople}–${BOOKING.group.maxPeople} shooters, ${p.loadout.length} guns each.`
+          : `${p.hook} ${p.people} ${p.people > 1 ? "shooters" : "shooter"}, ${p.loadout.length} guns.`,
       price: p.price,
       priceCurrency: "INR",
       url: `${SITE_URL}/book?package=${p.id}`,

@@ -31,7 +31,7 @@ vi.mock("@/server/email/send", () => ({
 import { ownerBookings } from "@/server/booking/service";
 import { db } from "@/server/db";
 import { migrateTestDb } from "./pg";
-import { bookings, ownerAuth } from "@/server/db/schema";
+import { activity, bookings, ownerAuth, staff } from "@/server/db/schema";
 import { assertOwnerSession, ownerChange, ownerForgot, ownerLogin, ownerReset, ownerStatus } from "@/server/owner-auth";
 
 const KEY = "secret-owner-link";
@@ -48,8 +48,8 @@ const tokenOf = (link: string) => decodeURIComponent(new URL(link).searchParams.
 
 beforeAll(migrateTestDb);
 beforeEach(async () => {
-  await (await db()).delete(ownerAuth);
-  await (await db()).delete(bookings);
+  // every table this page reads: another test file may have left rows (a shared Postgres)
+  for (const t of [ownerAuth, bookings, staff, activity]) await (await db()).delete(t);
   sent.length = 0;
 });
 

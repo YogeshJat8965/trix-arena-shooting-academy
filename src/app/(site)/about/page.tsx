@@ -8,7 +8,7 @@ import { ButtonLink } from "@/components/ui/ButtonLink";
 import { ClockIcon, MailIcon, MapPinIcon, PhoneIcon, ShieldIcon, WhatsAppIcon } from "@/components/ui/icons";
 import { Photo } from "@/components/ui/Photo";
 import { ABOUT } from "@/content/copy";
-import { PACKAGES, formatINR, totalPellets } from "@/content/packages";
+import { PACKAGES, formatINR, formatLabel, totalPellets } from "@/content/packages";
 import { POLICIES } from "@/content/policies";
 import { SITE } from "@/content/site";
 import { mapsHref, telHref, whatsappHref } from "@/lib/contact";
@@ -88,13 +88,11 @@ export default function AboutPage() {
                 className="grid grid-cols-[1fr_auto] items-center gap-x-6 gap-y-2 border-b border-steel/60 py-5 md:grid-cols-[1.3fr_1fr_auto_auto]"
               >
                 <div>
-                  <span className="eyebrow text-[0.65rem] text-mute">
-                    {p.format === "duo" ? "Duo · 2 shooters" : "Solo · 1 shooter"}
-                  </span>
+                  <span className="eyebrow text-[0.65rem] text-mute">{formatLabel(p)}</span>
                   <p className="font-display mt-1 text-3xl leading-none font-extrabold uppercase">{p.name}</p>
                 </div>
                 <p className="data order-3 col-span-2 text-sm text-mute md:order-none md:col-span-1">
-                  {p.loadout.length} guns · {totalPellets(p)} pellets
+                  {p.loadout.length} guns · {totalPellets(p)} pellets{p.format === "group" ? " each" : ""}
                 </p>
                 <p className="text-right">
                   <span className="data block text-2xl text-bone">{formatINR(p.price)}</span>

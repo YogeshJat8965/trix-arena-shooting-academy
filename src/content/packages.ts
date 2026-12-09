@@ -1,3 +1,4 @@
+import { BOOKING } from "@/lib/booking/config";
 import type { GunId } from "./guns";
 
 export type LoadoutItem = {
@@ -9,10 +10,14 @@ export type LoadoutItem = {
 export type Package = {
   id: string;
   name: string;
-  /** "solo" = one shooter; "duo" = two shooters sharing one lane and the pellets. */
-  format: "solo" | "duo";
+  /**
+   * "solo" = one shooter, one lane; "duo" = two shooters sharing the pellets, a lane each;
+   * "group" = 3–21 people, priced per person, a lane each (see lib/booking/plan.ts).
+   */
+  format: "solo" | "duo" | "group";
+  /** Shooters the price covers (a group: per person). */
   people: 1 | 2;
-  /** Price in rupees, all-inclusive, as on the posters. */
+  /** Price in rupees, all-inclusive, as on the posters (a group: per person). */
   price: number;
   priceUnit: string;
   hook: string;
@@ -108,6 +113,29 @@ export const PACKAGES: Package[] = [
     cta: "Book Sis Code",
   },
   {
+    id: "group",
+    name: "Group",
+    format: "group",
+    people: 1,
+    price: 1500,
+    priceUnit: "per person",
+    hook: "Tight group. Big crew.",
+    lines: [
+      "Birthdays, office teams, the whole gang: 3 to 21 shooters, a lane each.",
+      "More than 7? You shoot in batches, back to back.",
+    ],
+    // confirmed by the client: 36 pellets per person (Solo's guns without the NX100)
+    loadout: [
+      { guns: SIDEARM, pellets: 10 },
+      { guns: ["harpy"], pellets: 10 },
+      { guns: ["snr357"], pellets: 6 },
+      { guns: ["px100"], pellets: 10 },
+    ],
+    image: "target-holes",
+    active: true,
+    cta: "Book Group",
+  },
+  {
     id: "sibling-showdown",
     name: "Sibling Showdown",
     format: "duo",
@@ -135,6 +163,14 @@ export const PACKAGES: Package[] = [
 export const INCLUDED = ["Safety briefing", "Supervised shooting", "Safety glasses", "Airgun & CO₂"] as const;
 
 export const totalPellets = (p: Package) => p.loadout.reduce((s, l) => s + l.pellets, 0);
+
+/** "Solo · 1 shooter", "Duo · 2 shooters", "Group · 3–21 shooters". */
+export const formatLabel = (p: Pick<Package, "format">) =>
+  p.format === "group"
+    ? `Group · ${BOOKING.group.minPeople}–${BOOKING.group.maxPeople} shooters`
+    : p.format === "duo"
+      ? "Duo · 2 shooters"
+      : "Solo · 1 shooter";
 export const gunCount = (p: Package) => p.loadout.length;
 export const formatINR = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 

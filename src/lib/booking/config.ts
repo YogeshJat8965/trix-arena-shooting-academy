@@ -24,6 +24,13 @@ export const BOOKING = {
    * Confirmed by the client. Advances are non-refundable (see content/policies.ts).
    */
   advanceOptions: [500, 1000],
+  /**
+   * The Group package (confirmed by the client): one lane per person, 3–21 people online
+   * (one person is Solo, two are the duo packages).
+   * More than `lanes` people shoot in equal batches, back to back (10 = 5 + 5, two hours).
+   * Bigger groups call or WhatsApp. The advance is per person.
+   */
+  group: { minPeople: 3, maxPeople: 21, advancePerPerson: 500 },
   /** How far ahead the owner can add a booking by hand on the owner page (days). */
   deskDaysAhead: 365,
   /** Weekdays the range is closed, 0 = Sunday. Confirmed: open every day. */
@@ -36,7 +43,14 @@ export const BOOKING = {
  */
 export const BOOKINGS_ENABLED = process.env.NEXT_PUBLIC_BOOKINGS !== "off";
 
-/** What the visitor pays online: the full price, or one of the advances (if it's less than the price). */
-export function advanceChoices(price: number): number[] {
+/**
+ * What the visitor can pay online instead of the full price: one of the advances (if it's
+ * less than the price), or for a group, the advance per person (`groupPeople` given).
+ */
+export function advanceChoices(price: number, groupPeople?: number): number[] {
+  if (groupPeople) {
+    const a = BOOKING.group.advancePerPerson * groupPeople;
+    return a < price ? [a] : [];
+  }
   return BOOKING.advanceOptions.filter((a) => a < price);
 }

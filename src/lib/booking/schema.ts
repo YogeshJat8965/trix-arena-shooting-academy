@@ -44,11 +44,10 @@ export const holdRequestSchema = z.object({
   start: slotTime,
   customer: detailsSchema.omit({ consent: true }),
   consent: z.literal(true),
-  advance: z
-    .number()
-    .int()
-    .refine((v) => (BOOKING.advanceOptions as readonly number[]).includes(v), "Pick one of the payment options.")
-    .optional(),
+  /** Checked against the package's choices on the server (see advanceChoices). */
+  advance: z.number().int().positive().optional(),
+  /** The Group package: how many people. */
+  people: z.number().int().min(1).max(500).optional(),
 });
 
 /** POST /api/booking/confirm: what the payment gateway hands back to the browser. */
@@ -102,7 +101,9 @@ export const deskBookingSchema = z
     blueName: z.string().trim().max(24).optional(),
     redName: z.string().trim().max(24).optional(),
     note: z.string().trim().max(120, "Keep the note under 120 characters").optional().default(""),
-    /** Lanes taken, for `hours` one-hour slots from `start` (e.g. 3 lanes × 3 hours = 1–4 PM). */
+    /** The Group package: how many people (lanes = people ÷ hours, rounded up). */
+    people: z.number().int().min(1).max(500).optional(),
+    /** Lanes taken, for `hours` one-hour slots from `start` (e.g. 3 lanes × 3 hours = 1–4 PM). Duo packages: 2 per pair. */
     lanes: z.number().int().min(1).max(BOOKING.lanes, `At most ${BOOKING.lanes} lanes`).optional().default(1),
     hours: z.number().int().min(1, "At least 1 hour").max(12).optional().default(1),
     price: z

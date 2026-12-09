@@ -31,6 +31,25 @@ export function lanesTaken(start: string, bookings: Occupancy[], blocks: Occupan
   return n;
 }
 
+/**
+ * The first hour of [start, end) with fewer than `lanes` free, and how many are free there;
+ * null when the whole span fits. Every booking change checks this under the day lock.
+ */
+export function shortfall(
+  start: string,
+  end: string,
+  lanes: number,
+  bookings: Occupancy[],
+  blocks: Occupancy[] = [],
+): { start: string; free: number } | null {
+  for (const s of slotStarts()) {
+    if (s < start || s >= end) continue;
+    const free = BOOKING.lanes - lanesTaken(s, bookings, blocks);
+    if (free < lanes) return { start: s, free: Math.max(0, free) };
+  }
+  return null;
+}
+
 export function statusFor(lanesLeft: number): Slot["status"] {
   if (lanesLeft <= 0) return "full";
   if (lanesLeft === 1) return "few";

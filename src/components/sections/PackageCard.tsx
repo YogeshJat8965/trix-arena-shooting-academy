@@ -4,10 +4,10 @@ import { ButtonLink } from "@/components/ui/ButtonLink";
 import { Odometer } from "@/components/ui/Odometer";
 import { Photo, type PhotoKey } from "@/components/ui/Photo";
 import { GUNS } from "@/content/guns";
-import { gunCount, totalPellets, type Package } from "@/content/packages";
+import { formatLabel, gunCount, totalPellets, type Package } from "@/content/packages";
 
-function Portrait({ p }: { p: Package }) {
-  const sizes = "(min-width: 1024px) 640px, 86vw";
+function Portrait({ p, wide }: { p: Package; wide?: boolean }) {
+  const sizes = wide ? "(min-width: 1024px) 1360px, 86vw" : "(min-width: 1024px) 640px, 86vw";
   if (typeof p.image === "string") {
     return (
       <>
@@ -57,19 +57,23 @@ function Portrait({ p }: { p: Package }) {
 
 /**
  * One experience as a range ticket: photo stub on top, a perforated tear line, and a
- * brushed plate with the name, the price (rolls in), and the exact loadout.
+ * brushed plate with the name, the price (rolls in), and the exact loadout (per person for
+ * a group). `wide`: the odd one out, spanning both columns on desktop.
  */
-export function PackageCard({ p }: { p: Package }) {
+export function PackageCard({ p, wide = false }: { p: Package; wide?: boolean }) {
   const duo = p.format === "duo";
+  const group = p.format === "group";
   return (
     <Viewfinder className="h-full" offset={8}>
       <article className="group/card relative flex h-full flex-col overflow-hidden border border-ink-3 bg-ink-2">
-        <div className="relative aspect-[2/1] overflow-hidden bg-ink-3 sm:aspect-[16/10]">
-          <Portrait p={p} />
+        <div
+          className={`relative aspect-[2/1] overflow-hidden bg-ink-3 sm:aspect-[16/10] ${wide ? "lg:aspect-[16/5]" : ""}`}
+        >
+          <Portrait p={p} wide={wide} />
           <div aria-hidden className="absolute inset-x-0 top-0 h-20 bg-linear-to-b from-ink/80 to-transparent" />
           <span className="eyebrow absolute top-4 left-4 inline-flex items-center gap-2 text-bone">
-            <span className={`size-1.5 rounded-full ${duo ? "bg-blue" : "bg-red"}`} />
-            {duo ? "Duo · 2 shooters" : "Solo · 1 shooter"}
+            <span className={`size-1.5 rounded-full ${duo || group ? "bg-blue" : "bg-red"}`} />
+            {formatLabel(p)}
           </span>
         </div>
 
@@ -83,7 +87,7 @@ export function PackageCard({ p }: { p: Package }) {
         <div className="metal flex flex-1 flex-col gap-4 p-5 sm:gap-6 sm:p-7">
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
             <div className="min-w-0">
-              <span className={`eyebrow ${duo ? "text-blue" : "text-red"}`}>{p.hook}</span>
+              <span className={`eyebrow ${duo || group ? "text-blue" : "text-red"}`}>{p.hook}</span>
               <h3 className="font-display mt-1.5 text-[clamp(2rem,3.4vw,3rem)] leading-[0.9] font-extrabold uppercase sm:mt-2">
                 {p.name}
               </h3>
@@ -97,7 +101,7 @@ export function PackageCard({ p }: { p: Package }) {
           <p className="text-sm text-mute sm:text-base">{p.lines.join(" ")}</p>
 
           <div>
-            <h4 className="eyebrow mb-2 text-mute sm:mb-3">Loadout</h4>
+            <h4 className="eyebrow mb-2 text-mute sm:mb-3">{group ? "Loadout · each person" : "Loadout"}</h4>
             {/* phones: tighter rows, so the whole ticket fits on one screen */}
             <ul className="flex flex-col">
               {p.loadout.map((l) => (
@@ -120,7 +124,7 @@ export function PackageCard({ p }: { p: Package }) {
 
           <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-steel/60 pt-4 sm:gap-4 sm:pt-5">
             <span className="data text-xs text-mute">
-              {gunCount(p)} guns · {totalPellets(p)} pellets{duo ? " shared" : ""}
+              {gunCount(p)} guns · {totalPellets(p)} pellets{duo ? " shared" : group ? " each" : ""}
             </span>
             <ButtonLink href={`/book?package=${p.id}`}>{p.cta}</ButtonLink>
           </div>

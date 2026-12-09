@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatINR } from "@/content/packages";
+import { useLiveRefresh } from "@/lib/live-refresh";
 import type { ActivityEntry, ActivitySummary } from "@/server/activity";
 import type { StaffMember } from "@/server/owner-auth";
 import { OwnerApiError, ownerPost } from "./ownerApi";
@@ -67,9 +68,8 @@ export function ActivityPanel({ ownerKey, onLoggedOut }: { ownerKey: string; onL
 
   useEffect(() => {
     void load();
-    const id = window.setInterval(load, 60_000);
-    return () => window.clearInterval(id);
   }, [load]);
+  useLiveRefresh(() => void load(), 60_000);
 
   useEffect(() => {
     ownerPost<StaffMember[]>("/api/owner/staff", { key: ownerKey, action: "list" }).then(setPeople, () => undefined);

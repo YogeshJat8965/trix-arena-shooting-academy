@@ -22,7 +22,6 @@ export type ConfirmItem = { field: string; placeholder: string; why: string };
 
 /** Open questions for the client. Each one has a sensible placeholder in the copy. */
 export const CONFIRM: ConfirmItem[] = [
-  { field: "Lanes per slot", placeholder: "Assumed 4", why: "Sets how many bookings each time slot can take." },
   { field: "Session length", placeholder: "About 1 hour", why: "Slot length, and the FAQ answer." },
   { field: "Weekly off", placeholder: "Open every day", why: "Closed days can't be booked." },
   {

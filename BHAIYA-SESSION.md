@@ -37,6 +37,10 @@
 | 3.13 | Owner → Staff → receptionist **Remove** | Receptionist ka phone refresh pe login screen pe |
 | 3.14 | Receptionist ke phone pe: Package mein "Other" nahi, price lock, koi **"Cancel booking"** link nahi | Sahi |
 | 3.15 | Owner: 3.8 (b) wali booking → **Cancel booking** → warning padho → **Keep booking** (kuch na ho) → phir se → **Yes, cancel it** → pehle **galat password**, phir sahi | Galat pe "Wrong password. Nothing was cancelled." Sahi pe: row "Cancelled · by Owner", website pe lane turant free, calendar se event gayab, apni email pe "Booking cancelled" mail. Activity mein "Cancelled a booking" |
+| 3.16 | Laptop pe admin ka **"+ New booking"** khula rakho (koi din chuno). Bhaiya ke phone se website pe usi din usi time ki booking | Laptop pe bina refresh, **20 second ke andar** (ya tab pe wapas aate hi) ginti 1 kam. Website pe bhi doosre phone pe 30 second mein update, aur chuna hua time bhar gaya to "just filled up" message |
+| 3.17 | Website pe **Group** → 10 log → popup "2 batches" → koi time → ₹5,000 advance (₹500 each) se pay | Range Pass, email, bhaiya ka alert: "10 people · 5 lanes · 2 batches of 5", 2 ghante. Website pe dono ghante 5-5 lanes kam. Calendar event poore 2 ghante ka |
+| 3.18 | Kisi time ko 1 lane tak bhar do (admin se), phir website pe **Couple Date** se wahi time | "1 left · need 2". Tap karne pe message, time select nahi hota |
+| 3.19 | Group mein 21 ke baad **+** | "More than 21 people?" popup, WhatsApp aur Call button chalte hain |
 
 ## 4. Safai (10 min)
 1. Razorpay → Transactions → har test payment → **Refund** (full)

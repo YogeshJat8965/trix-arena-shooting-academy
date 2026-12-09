@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { ClockIcon } from "@/components/ui/icons";
 import { formatINR, type Package } from "@/content/packages";
 import { advanceChoices } from "@/lib/booking/config";
+import { batchesLabel, isGroup, type Plan } from "@/lib/booking/plan";
 import { formatPhone, type Details } from "@/lib/booking/schema";
-import { dateLabel, timeRange } from "@/lib/booking/slots";
+import { addHours, dateLabel, timeLabel } from "@/lib/booking/slots";
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return (
@@ -54,18 +55,21 @@ export function HoldTimer({ expiresAt, onExpire }: { expiresAt: string; onExpire
  */
 function PayOptions({
   price,
+  groupPeople,
   advance,
   onChange,
 }: {
   price: number;
+  /** A group: the advance is per person. */
+  groupPeople?: number;
   advance?: number;
   onChange: (advance?: number) => void;
 }) {
   const options = [
     { value: undefined, title: "Pay in full", now: price, note: "Nothing to pay at the range" },
-    ...advanceChoices(price).map((a) => ({
+    ...advanceChoices(price, groupPeople).map((a) => ({
       value: a,
-      title: `${formatINR(a)} advance`,
+      title: groupPeople ? `${formatINR(a)} advance (${formatINR(a / groupPeople)} each)` : `${formatINR(a)} advance`,
       now: a,
       note: `${formatINR(price - a)} at the counter`,
     })),
@@ -107,6 +111,8 @@ function PayOptions({
 /** Step 4: review the booking while the lane is held, then pay. */
 export function StepPay({
   pkg,
+  price,
+  plan,
   date,
   start,
   details,
@@ -116,6 +122,9 @@ export function StepPay({
   onAdvance,
 }: {
   pkg: Package;
+  /** Rupees for the whole booking (a group: per person × people). */
+  price: number;
+  plan: Plan;
   date: string;
   start: string;
   details: Details;
@@ -134,8 +143,21 @@ export function StepPay({
       <HoldTimer expiresAt={expiresAt} onExpire={onExpire} />
       <dl>
         <Row k="Experience" v={<span className="font-display text-xl font-extrabold uppercase">{pkg.name}</span>} />
-        <Row k="When" v={`${dateLabel(date).short} · ${timeRange(start)}`} />
-        <Row k={pkg.format === "duo" ? "Players" : "Shooter"} v={players} />
+        <Row
+          k="When"
+          v={`${dateLabel(date).short} · ${timeLabel(start)} – ${timeLabel(addHours(start, plan.hours))}`}
+        />
+        {isGroup(pkg) ? (
+          <>
+            <Row
+              k="Group"
+              v={`${plan.people} people · ${plan.lanes} lanes${plan.hours > 1 ? ` · ${batchesLabel(plan)}, back to back` : ""}`}
+            />
+            <Row k="Booked by" v={players} />
+          </>
+        ) : (
+          <Row k={pkg.format === "duo" ? "Players" : "Shooter"} v={players} />
+        )}
         <Row
           k="Contact"
           v={
@@ -145,18 +167,35 @@ export function StepPay({
             </span>
           }
         />
-        <Row k="Total" v={<span className="data text-2xl">{formatINR(pkg.price)}</span>} />
+        <Row
+          k="Total"
+          v={
+            <span className="data flex flex-col items-end">
+              <span className="text-2xl">{formatINR(price)}</span>
+              {isGroup(pkg) && (
+                <span className="text-xs text-mute">
+                  {plan.people} × {formatINR(pkg.price)}
+                </span>
+              )}
+            </span>
+          }
+        />
       </dl>
-      <PayOptions price={pkg.price} advance={advance} onChange={onAdvance} />
+      <PayOptions
+        price={price}
+        groupPeople={isGroup(pkg) ? plan.people : undefined}
+        advance={advance}
+        onChange={onAdvance}
+      />
       {advance ? (
         <dl className="border border-steel/60 bg-ink-2 px-4">
           <Row k="Pay now" v={<span className="data text-lg">{formatINR(advance)}</span>} />
-          <Row k="At the counter" v={<span className="data text-lg text-red">{formatINR(pkg.price - advance)}</span>} />
+          <Row k="At the counter" v={<span className="data text-lg text-red">{formatINR(price - advance)}</span>} />
         </dl>
       ) : null}
       <p className="text-xs text-mute">
         {advance
-          ? `Pay ${formatINR(advance)} now through Razorpay (UPI, cards, netbanking) and ${formatINR(pkg.price - advance)} at the counter (cash, UPI or card). The advance is non-refundable. Need to move your slot? Call or WhatsApp us at least 24 hours before.`
+          ? `Pay ${formatINR(advance)} now through Razorpay (UPI, cards, netbanking) and ${formatINR(price - advance)} at the counter (cash, UPI or card). The advance is non-refundable. Need to move your slot? Call or WhatsApp us at least 24 hours before.`
           : "Full payment now, securely through Razorpay (UPI, cards, netbanking). Need to move your slot? Call or WhatsApp us at least 24 hours before. No online cancellations."}
       </p>
     </div>

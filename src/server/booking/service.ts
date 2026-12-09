@@ -2,8 +2,16 @@ import "server-only";
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { PACKAGES, activePackages } from "@/content/packages";
-import { EMPTY_CALENDAR, dayAvailability, isDayClosed, lanesTaken, type CalendarState } from "@/lib/booking/capacity";
+import {
+  EMPTY_CALENDAR,
+  dayAvailability,
+  isDayClosed,
+  lanesTaken,
+  shortfall,
+  type CalendarState,
+} from "@/lib/booking/capacity";
 import { parseCalendar, type BookingEventPosition } from "@/lib/booking/calendar-rules";
+import { isGroup, planFor, priceFor, spanOf, type Plan } from "@/lib/booking/plan";
 import { BOOKING, BOOKINGS_ENABLED, advanceChoices } from "@/lib/booking/config";
 import {
   CUSTOM_PACKAGE,
@@ -23,7 +31,6 @@ import {
   isBookable,
   istNow,
   lastBookableDate,
-  slotEnd,
   slotStarts,
   timeLabel,
   toMinutes,
@@ -83,7 +90,8 @@ function toPublic(r: BookingRow): Booking {
     date: r.date,
     start: r.start,
     end: r.end,
-    people: r.people as 1 | 2,
+    people: r.people,
+    lanes: r.lanes,
     customer: {
       name: r.name,
       phone: r.phone,
@@ -293,7 +301,17 @@ export async function getAvailability(
 
 // ------------------------------------------------------------------ hold
 
-/** Take a lane for 10 minutes and open a payment order for it. */
+/** Why a website booking doesn't fit, in the visitor's words. */
+function shortMessage(pkg: { name: string; format: string }, plan: Plan, short: { start: string; free: number }) {
+  const at = timeLabel(short.start);
+  if (short.free === 0)
+    return plan.lanes === 1 ? "That lane just filled up. Pick another time." : `${at} is full now. Pick another time.`;
+  if (pkg.format === "duo")
+    return `Only 1 lane is free at ${at}. ${pkg.name} needs 2, one for each of you. Pick another time.`;
+  return `Only ${short.free} lanes are free at ${at}; your group needs ${plan.lanes}${plan.hours > 1 ? " in each hour" : ""}. Pick another time.`;
+}
+
+/** Take the lanes for 10 minutes and open a payment order for them. */
 export async function holdBooking(input: unknown, ctx: { ip?: string | null; now?: Date } = {}): Promise<HoldResponse> {
   const now = ctx.now ?? new Date();
   const cfg = env();
@@ -307,13 +325,27 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
 
   const pkg = activePackages(now).find((p) => p.id === req.packageId);
   if (!pkg) throw invalid("That experience isn't available right now.");
+  const group = isGroup(pkg);
+  const { minPeople, maxPeople } = BOOKING.group;
+  if (group && (!req.people || req.people < minPeople || req.people > maxPeople))
+    throw invalid(
+      `For the Group package, pick ${minPeople} to ${maxPeople} people. Bigger groups: call or WhatsApp us.`,
+    );
+  // one lane per shooter; a big group in batches back to back (lib/booking/plan.ts)
+  const plan = planFor(pkg, req.people);
+  const price = priceFor(pkg, plan.people);
   if (req.date < istNow(now).date || req.date > lastBookableDate(now) || !slotStarts().includes(req.start))
     throw invalid("Pick a day and time from the list.");
+  const span = spanOf(req.start, plan.hours);
+  if (!span)
+    throw invalid(
+      `${plan.hours} batches from ${timeLabel(req.start)} run past closing (${timeLabel(closingTime())}). Pick an earlier time.`,
+    );
   if (!isBookable(req.date, req.start, now))
     throw new BookingError("slot_full", "That time has just closed for booking. Pick another.");
-  if (req.advance !== undefined && !advanceChoices(pkg.price).includes(req.advance))
+  if (req.advance !== undefined && !advanceChoices(price, group ? plan.people : undefined).includes(req.advance))
     throw invalid("Pick one of the payment options.");
-  const payNow = (req.advance ?? pkg.price) * 100;
+  const payNow = (req.advance ?? price) * 100;
 
   const calendar = await calendarFor(req.date, req.date, 0, now);
   if (isDayClosed(req.date, calendar))
@@ -338,8 +370,8 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
       .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
       .from(bookings)
       .where(and(eq(bookings.date, req.date), active(now)));
-    if (lanesTaken(req.start, taken, calendar.blocks[req.date]) >= BOOKING.lanes)
-      throw new BookingError("slot_full", "That lane just filled up. Pick another time.");
+    const short = shortfall(req.start, span.end, plan.lanes, taken, calendar.blocks[req.date]);
+    if (short) throw new BookingError("slot_full", shortMessage(pkg, plan, short));
 
     for (let attempt = 0; attempt < 6; attempt++) {
       const [inserted] = await tx
@@ -349,12 +381,13 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
           code: newCode(),
           status: "held",
           packageId: pkg.id,
-          people: pkg.people,
+          people: plan.people,
+          lanes: plan.lanes,
           amount: payNow,
-          total: pkg.price * 100,
+          total: price * 100,
           date: req.date,
           start: req.start,
-          end: slotEnd(req.start),
+          end: span.end,
           name: req.customer.name,
           phone: req.customer.phone,
           email: req.customer.email.toLowerCase(),
@@ -381,9 +414,9 @@ export async function holdBooking(input: unknown, ctx: { ip?: string | null; now
         notes: {
           bookingId: row.id,
           code: row.code,
-          slot: `${row.date} ${row.start}`,
-          package: pkg.name,
-          payment: req.advance ? `advance of ${pkg.price}` : "full",
+          slot: `${row.date} ${row.start}–${row.end}`,
+          package: group ? `${pkg.name} × ${plan.people} people` : pkg.name,
+          payment: req.advance ? `advance of ${price}` : "full",
         },
       });
       payment = { provider: "razorpay", orderId: order.id, keyId: cfg.razorpay.keyId };
@@ -435,7 +468,9 @@ async function finalize(id: string, paymentId: string, now: Date): Promise<Booki
         .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
         .from(bookings)
         .where(and(eq(bookings.date, cur.date), ne(bookings.id, cur.id), active(now)));
-      ok = !isDayClosed(cur.date, calendar) && lanesTaken(cur.start, others, calendar.blocks[cur.date]) < BOOKING.lanes;
+      ok =
+        !isDayClosed(cur.date, calendar) &&
+        !shortfall(cur.start, cur.end, cur.lanes, others, calendar.blocks[cur.date]);
     }
     const [updated] = await tx
       .update(bookings)
@@ -518,6 +553,8 @@ export type OwnerBooking = {
   /** cancelled: on the owner page or from the calendar · conflict: paid too late, refunded */
   status: "confirmed" | "cancelled" | "conflict";
   packageName: string;
+  /** The Group package (people = everyone in it). */
+  group: boolean;
   people: number;
   /** "Asha vs Rohan" for duo packages, the name otherwise. */
   players: string;
@@ -577,6 +614,7 @@ function toOwner(r: BookingRow, actor: Actor, names: Map<string, string>, now: D
     code: r.code,
     status: r.status as OwnerBooking["status"],
     packageName: r.packageName || pkg?.name || r.packageId,
+    group: !!pkg && isGroup(pkg),
     people: r.people,
     players: duo ? `${r.blueName || r.name.split(" ")[0]} vs ${r.redName || "Player Red"}` : r.name,
     date: r.date,
@@ -775,10 +813,32 @@ export async function createDeskBooking(input: unknown, session: string, now = n
   const custom = req.packageId === CUSTOM_PACKAGE;
   const pkg = custom ? undefined : PACKAGES.find((p) => p.id === req.packageId);
   if (!custom && !pkg) throw invalid("Pick a package.");
+  // lanes: one per shooter. Solo: as picked. Duo: 2 per pair. Group: the people spread over the hours picked.
+  let lanes = req.lanes;
+  let people: number = pkg?.people ?? 1;
+  if (pkg && isGroup(pkg)) {
+    const n = req.people ?? 0;
+    if (n < BOOKING.group.minPeople)
+      throw invalid(`Enter how many people (at least ${BOOKING.group.minPeople}) for the Group package.`);
+    lanes = Math.ceil(n / req.hours);
+    if (lanes > BOOKING.lanes)
+      throw invalid(
+        `${n} people need at least ${Math.ceil(n / BOOKING.lanes)} hours (${BOOKING.lanes} lanes an hour). Pick more hours.`,
+      );
+    people = n;
+  } else if (pkg?.format === "duo") {
+    if (lanes % 2) throw invalid(`${pkg.name} takes 2 lanes per pair. Pick 1, 2 or 3 pairs.`);
+    people = lanes;
+  }
   // receptionists book a site package at its price; discounts, franchise rates and custom packages are the owner's call
   if (actor.kind !== "owner") {
     if (!pkg) throw invalid("Only the owner can add a custom package.");
-    if (req.price !== pkg.price * req.lanes * req.hours) throw invalid("Only the owner can change the price.");
+    const listPrice = isGroup(pkg)
+      ? pkg.price * people
+      : pkg.format === "duo"
+        ? pkg.price * (lanes / 2) * req.hours
+        : pkg.price * lanes * req.hours;
+    if (req.price !== listPrice) throw invalid("Only the owner can change the price.");
   }
   assertDeskDate(req.date, now);
   if (!slotStarts().includes(req.start)) throw invalid("Pick a time from the list.");
@@ -806,7 +866,7 @@ export async function createDeskBooking(input: unknown, session: string, now = n
     // every hour of the span needs that many lanes free, right now (under the day lock)
     for (const s of span) {
       const free = BOOKING.lanes - lanesTaken(s, taken, calendar.blocks[req.date]);
-      if (free < req.lanes)
+      if (free < lanes)
         throw new BookingError(
           "slot_full",
           free <= 0
@@ -823,8 +883,8 @@ export async function createDeskBooking(input: unknown, session: string, now = n
           status: "confirmed",
           packageId: pkg?.id ?? CUSTOM_PACKAGE,
           packageName: custom ? req.packageName : null,
-          people: pkg?.people ?? 1,
-          lanes: req.lanes,
+          people,
+          lanes,
           amount: req.paid * 100,
           total: req.price * 100,
           paidVia: req.paid > 0 ? req.paidVia : null,
@@ -862,7 +922,7 @@ export async function createDeskBooking(input: unknown, session: string, now = n
         bookingCode: row.code,
         amount: row.amount,
         method: row.paidVia,
-        detail: `${row.name} · ${row.packageName || pkg?.name} · ${row.date} ${row.start}–${row.end}${row.lanes > 1 ? ` · ${row.lanes} lanes` : ""} · price ₹${row.total / 100}`,
+        detail: `${row.name} · ${row.packageName || pkg?.name}${pkg && isGroup(pkg) ? ` × ${row.people} people` : ""} · ${row.date} ${row.start}–${row.end}${row.lanes > 1 ? ` · ${row.lanes} lanes` : ""} · price ₹${row.total / 100}`,
       },
       now,
     );

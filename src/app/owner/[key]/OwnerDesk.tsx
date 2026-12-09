@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { WhatsAppIcon } from "@/components/ui/icons";
 import { formatINR } from "@/content/packages";
 import { formatPhone } from "@/lib/booking/schema";
+import { useLiveRefresh } from "@/lib/live-refresh";
 import { dateLabel, istNow, timeLabel } from "@/lib/booking/slots";
 import type { OwnerBooking } from "@/server/booking/service";
 import { ActivityPanel, MyDay } from "./ActivityPanel";
@@ -43,7 +44,7 @@ const paymentModes = (b: OwnerBooking) =>
  * The owner's desk (/owner/<key>), straight from the database, as a table (like a sheet):
  * one row per booking with every detail, totals at the bottom, and the payment mode in the
  * last column (Cash / Online buttons while something is due). "New booking" adds one by
- * hand. Refreshes itself every 30 seconds and when the tab comes back into focus. Shown
+ * hand. Refreshes itself every 30 seconds while on screen (not in a hidden tab) and when you come back to it. Shown
  * only when logged in (OwnerGate); a lapsed session sends it back to the login.
  */
 export function OwnerDesk({
@@ -73,6 +74,8 @@ export function OwnerDesk({
   const [added, setAdded] = useState<OwnerBooking | null>(null);
   const [cancelling, setCancelling] = useState<OwnerBooking | null>(null);
   const [cancelled, setCancelled] = useState<OwnerBooking | null>(null);
+  /** Goes up when lanes change on this page (a cancellation): the new-booking form re-reads them. */
+  const [lanesChanged, setLanesChanged] = useState(0);
   const [confirm, confirmDialog] = useConfirm();
   const today = istNow(new Date()).date;
 
@@ -92,14 +95,9 @@ export function OwnerDesk({
 
   useEffect(() => {
     void load();
-    const id = window.setInterval(load, 30_000);
-    const onFocus = () => void load();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      window.clearInterval(id);
-      window.removeEventListener("focus", onFocus);
-    };
   }, [load]);
+  // every 30 seconds while the page is on screen, and at once when you come back to it
+  useLiveRefresh(() => void load(), 30_000);
 
   const collect = async (b: OwnerBooking, method: Method | null) => {
     const details = (
@@ -253,6 +251,7 @@ export function OwnerDesk({
             ownerKey={key}
             lockPrice={!isOwner}
             onLoggedOut={onLoggedOut}
+            lanesChanged={lanesChanged}
             onCancel={() => setAdding(false)}
             onDone={(b) => {
               setAdding(false);
@@ -377,6 +376,7 @@ export function OwnerDesk({
             setCancelled(b);
             setAdded(null);
             setList((l) => l?.map((x) => (x.id === b.id ? b : x)) ?? l);
+            setLanesChanged((n) => n + 1);
             void load();
           }}
         />
@@ -504,6 +504,7 @@ function BookingsTable({
                 </td>
                 <td className={`${td} max-w-[170px] min-w-[110px] text-bone`}>
                   {b.packageName}
+                  {b.group && <span className="font-semibold text-blue"> · {b.people} people</span>}
                   {b.lanes > 1 && <span className="font-semibold text-blue"> · {b.lanes} lanes</span>}
                   {b.players !== b.name && <span className="text-mute"> · {b.players}</span>}
                 </td>

@@ -2,6 +2,7 @@ import { PACKAGES, formatINR, totalPellets } from "@/content/packages";
 import { SITE } from "@/content/site";
 import { mapsHref, telHref, whatsappHref } from "@/lib/contact";
 import { googleCalendarHref } from "@/lib/booking/links";
+import { batchesLabel } from "@/lib/booking/plan";
 import { formatPhone } from "@/lib/booking/schema";
 import { dateLabel, timeLabel, toMinutes } from "@/lib/booking/slots";
 import type { BookingRow } from "../db/schema";
@@ -46,12 +47,29 @@ export function bookingView(b: BookingRow, siteUrl: string, testMode: boolean) {
   const d = dateLabel(b.date);
   const time = `${timeLabel(b.start)} – ${timeLabel(b.end)}`;
   const hours = Math.max(1, (toMinutes(b.end) - toMinutes(b.start)) / 60);
-  const per = [b.lanes > 1 ? "per lane" : "", hours > 1 ? "per hour" : ""].filter(Boolean).join(", ");
+  const group = pkg?.format === "group";
+  // the loadout is per shooter for a group, per pair for the duos, per lane-hour for Solo
+  const pairs = pkg?.format === "duo" ? b.lanes / 2 : 0;
+  const per = group
+    ? "per person"
+    : [pairs > 1 ? "per pair" : !pairs && b.lanes > 1 ? "per lane" : "", hours > 1 ? "per hour" : ""]
+        .filter(Boolean)
+        .join(", ");
+  /** "10 people · 5 lanes · 2 batches of 5, back to back" (groups only). */
+  const groupLine = group
+    ? `${b.people} people · ${b.lanes} lane${b.lanes > 1 ? "s" : ""}${hours > 1 ? ` · ${batchesLabel({ people: b.people, lanes: b.lanes, hours })}, back to back` : ""}`
+    : "";
   return {
     b,
     pkgName,
     /** "Couple Date (2 people)", or just the typed name. */
-    pkgLine: pkg ? `${pkg.name} (${pkg.people} ${pkg.people > 1 ? "people" : "person"})` : pkgName,
+    pkgLine: group
+      ? `${pkgName} (${b.people} people)`
+      : pkg
+        ? `${pkg.name} (${pkg.people} ${pkg.people > 1 ? "people" : "person"})`
+        : pkgName,
+    group,
+    groupLine,
     /** Added on the owner page (walk-in, phone, franchise) rather than booked online. */
     desk,
     duo,
@@ -182,7 +200,7 @@ export function confirmationEmail(v: BookingView): Email {
     <tr><td style="padding:10px 20px 4px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         ${row("When", `<strong>${esc(dateLabel(b.date).long)}</strong><br>${esc(v.time)}`)}
-        ${v.lanes > 1 ? row("Lanes", `<strong>${v.lanes} lanes</strong>`) : ""}
+        ${v.group ? row("Group", `<strong>${esc(v.groupLine)}</strong>`) : v.lanes > 1 ? row("Lanes", `<strong>${v.lanes} lanes</strong>`) : ""}
         ${v.loadout ? row("Loadout", esc(v.loadout)) : ""}
         ${money.html}
         ${row("Where", `<a href="${mapsHref}" style="color:${C.paperInk};">${esc(SITE.area)}</a>`)}
@@ -202,7 +220,7 @@ export function confirmationEmail(v: BookingView): Email {
   A calendar file (.ics) is attached if you use Apple or Outlook calendar.
 </td></tr>`;
 
-  const description = `Booking ${b.code} · ${v.pkgName} · ${v.players}${v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}. Arrive 10 minutes early for the safety briefing. ${SITE.phone.primary}`;
+  const description = `Booking ${b.code} · ${v.pkgName} · ${v.players}${v.group ? ` · ${v.groupLine}` : v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}. Arrive 10 minutes early for the safety briefing. ${SITE.phone.primary}`;
   return {
     to: b.email,
     subject: `${v.test ? "[TEST] " : ""}${v.lanes > 1 ? "Lanes" : "Lane"} booked: ${v.pkgName}, ${v.whenShort} · ${b.code}`,
@@ -216,7 +234,7 @@ export function confirmationEmail(v: BookingView): Email {
       ``,
       `${v.pkgName}: ${v.players}`,
       `When: ${v.whenLong}`,
-      ...(v.lanes > 1 ? [`Lanes: ${v.lanes}`] : []),
+      ...(v.group ? [`Group: ${v.groupLine}`] : v.lanes > 1 ? [`Lanes: ${v.lanes}`] : []),
       ...(v.loadout ? [`Loadout: ${v.loadout}`] : []),
       ...money.text,
       `Where: ${SITE.name}, ${SITE.address} (${mapsHref})`,
@@ -290,7 +308,7 @@ export function customerWhatsappText(v: BookingView) {
   return [
     `Hi ${b.name.split(" ")[0]}, your Trix Arena booking is confirmed ✅`,
     ``,
-    `🎯 ${v.pkgName}${v.duo ? ` · ${v.players}` : ""}${v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
+    `🎯 ${v.pkgName}${v.duo ? ` · ${v.players}` : ""}${v.group ? ` · ${v.groupLine}` : v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
     `📅 ${v.whenLong}`,
     `🎟️ Booking code: ${b.code}`,
     money,
@@ -318,7 +336,7 @@ export function groupWhatsappText(v: BookingView, addedBy?: string) {
           : `💰 ${v.amount} paid (${deskHow(v)}, full)`;
   return [
     `🎯 New booking · ${b.code}${v.desk ? ` (desk${addedBy ? `, by ${addedBy}` : ""})` : ""}`,
-    `${v.pkgName}${v.duo ? ` (${v.players})` : ""}${v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
+    `${v.pkgName}${v.duo ? ` (${v.players})` : ""}${v.group ? ` · ${v.groupLine}` : v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
     `📅 ${v.whenLong}`,
     `👤 ${b.name}${b.phone ? ` · ${formatPhone(b.phone)}` : ""}`,
     money,
@@ -353,10 +371,10 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
     ${row("Code", `<strong>${esc(b.code)}</strong>`)}
     ${row("When", esc(v.whenLong))}
-    ${v.lanes > 1 ? row("Lanes", `<strong>${v.lanes} lanes</strong>`) : ""}
+    ${v.group ? row("Group", `<strong>${esc(v.groupLine)}</strong>`) : v.lanes > 1 ? row("Lanes", `<strong>${v.lanes} lanes</strong>`) : ""}
     ${row("Package", esc(v.pkgLine))}
-    ${row(v.duo ? "Players" : "Shooter", esc(v.players))}
-    ${row("Name", esc(b.name))}
+    ${v.group ? "" : row(v.duo ? "Players" : "Shooter", esc(v.players))}
+    ${row(v.group ? "Booked by" : "Name", esc(b.name))}
     ${row(
       "Phone",
       b.phone
@@ -385,13 +403,13 @@ export function ownerAlertEmail(v: BookingView, to: string[], inCalendar: boolea
   return {
     to,
     subject: `${v.test ? "[TEST] " : ""}New ${v.desk ? "desk " : ""}booking · ${v.whenShort} · ${v.pkgName}${
-      v.lanes > 1 ? ` · ${v.lanes} lanes` : ""
+      v.group ? ` · ${v.b.people} people` : v.lanes > 1 ? ` · ${v.lanes} lanes` : ""
     } · ${moneyShort(v)}`,
     html: layout(v, `${b.name}${phone ? ` · ${phone}` : ""} · ${b.code}`, body),
     text: [
       `${kind}: ${b.code}`,
       v.whenLong,
-      `${v.pkgName}: ${v.players}${v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
+      `${v.pkgName}: ${v.players}${v.group ? ` · ${v.groupLine}` : v.lanes > 1 ? ` · ${v.lanes} lanes` : ""}`,
       [b.name, phone, b.email].filter(Boolean).join(" · "),
       v.desk
         ? `Price ${b.total === 0 ? "no charge" : v.total} · ${b.amount > 0 ? `paid ${v.amount} (${deskHow(v)})` : "nothing paid yet"}${v.advance ? ` · ${v.balanceText} due at the counter` : ""}`

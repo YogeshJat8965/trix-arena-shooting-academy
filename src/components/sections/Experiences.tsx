@@ -12,7 +12,7 @@ import { PackageCard } from "./PackageCard";
 // static, so the window is applied at build time, not per request.
 const LIVE = PACKAGES.filter((p) => p.active);
 
-/** Lane 01: the four experiences as range tickets. */
+/** Lane 01: the experiences as range tickets (an odd last one spans both columns on desktop). */
 export function Experiences() {
   return (
     <Reveal as="section" id="experiences" className="relative overflow-hidden bg-ink py-16 sm:py-32">
@@ -58,15 +58,18 @@ export function Experiences() {
           tabIndex={0}
           aria-label="Experiences. Swipe for more on small screens."
         >
-          {LIVE.map((p) => (
-            <div
-              key={p.id}
-              data-reveal="card"
-              className="w-[86vw] max-w-[560px] shrink-0 snap-center sm:w-[70vw] lg:w-auto lg:max-w-none"
-            >
-              <PackageCard p={p} />
-            </div>
-          ))}
+          {LIVE.map((p, i) => {
+            const wide = LIVE.length % 2 === 1 && i === LIVE.length - 1;
+            return (
+              <div
+                key={p.id}
+                data-reveal="card"
+                className={`w-[86vw] max-w-[560px] shrink-0 snap-center sm:w-[70vw] lg:w-auto lg:max-w-none ${wide ? "lg:col-span-2" : ""}`}
+              >
+                <PackageCard p={p} wide={wide} />
+              </div>
+            );
+          })}
         </div>
         <SwipeHint count={LIVE.length} className="mt-2" />
 

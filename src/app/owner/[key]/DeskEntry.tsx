@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MonthPicker, monthDays, monthOf } from "@/components/booking/MonthPicker";
 import { PACKAGES, formatINR } from "@/content/packages";
 import { bookingApi } from "@/lib/booking/api";
 import { BOOKING } from "@/lib/booking/config";
+import { batchesLabel } from "@/lib/booking/plan";
 import { CUSTOM_PACKAGE, normalisePhone } from "@/lib/booking/schema";
 import { addDays, dateLabel, istNow, slotEnd, timeLabel } from "@/lib/booking/slots";
 import type { DayAvailability } from "@/lib/booking/types";
+import { useLiveRefresh } from "@/lib/live-refresh";
 import type { OwnerBooking } from "@/server/booking/service";
 import { OwnerApiError, ownerPost } from "./ownerApi";
 
@@ -89,6 +91,10 @@ function RupeeInput({
  * of their own, the price and what's paid now. Every chosen hour must have the lanes free;
  * the server checks again when saving. Like a website booking, it takes the lanes, goes
  * into the calendar and emails the customer their confirmation and the owner an alert.
+ * The lanes keep themselves current while the form is open (every 20 seconds on screen,
+ * at once on coming back to the tab, and after a cancellation on this page): a website
+ * booking made meanwhile shows up without reloading, and a chosen hour that fills up
+ * turns red instead of failing only on save.
  */
 export function DeskEntry({
   ownerKey,
@@ -96,6 +102,7 @@ export function DeskEntry({
   onDone,
   onCancel,
   onLoggedOut,
+  lanesChanged = 0,
 }: {
   ownerKey: string;
   /** Receptionists book a site package at its price (discounts and custom packages are the owner's call). */
@@ -103,6 +110,8 @@ export function DeskEntry({
   onDone: (b: OwnerBooking) => void;
   onCancel: () => void;
   onLoggedOut: () => void;
+  /** Goes up when lanes changed elsewhere on the page (a cancellation): re-read them now. */
+  lanesChanged?: number;
 }) {
   const today = istNow(new Date()).date;
   const last = addDays(today, BOOKING.deskDaysAhead - 1);
@@ -110,10 +119,19 @@ export function DeskEntry({
   const [month, setMonth] = useState(monthOf(today));
   const [monthCache, setMonthCache] = useState<Record<string, DayAvailability>>({});
   const [day, setDay] = useState<DaySlots | null>(null);
+  /** When the day's lanes were last read from the server. */
+  const [freshAt, setFreshAt] = useState<Date | null>(null);
+  const dayRef = useRef(day);
+  useEffect(() => {
+    dayRef.current = day;
+  }, [day]);
   /** The chosen hours (slot starts), in order and next to each other. */
   const [picked, setPicked] = useState<string[]>([]);
   const [pickNote, setPickNote] = useState<string | null>(null);
+  /** How many: lanes (Solo, custom), pairs (the duos, 2 lanes each), or people (Group). */
   const [lanes, setLanes] = useState(1);
+  const [pairs, setPairs] = useState(1);
+  const [groupPeople, setGroupPeople] = useState(String(BOOKING.group.minPeople));
   const [packageId, setPackageId] = useState(LIVE[0]?.id ?? "");
   const custom = packageId === CUSTOM_PACKAGE;
   const pkg = useMemo(() => LIVE.find((p) => p.id === packageId), [packageId]);
@@ -133,40 +151,61 @@ export function DeskEntry({
   const [requestId, setRequestId] = useState(newRequestId);
   const times = useRef<HTMLDivElement>(null);
 
-  // the month's days (dots in the calendar)
+  // the month's days (dots in the calendar); `force` re-reads a month already loaded
+  const cacheRef = useRef(monthCache);
   useEffect(() => {
-    const want = monthDays(month).filter((d) => d >= today && d <= last);
-    if (!want.length || want.every((d) => monthCache[d])) return;
-    let live = true;
-    bookingApi.availability({ from: want[0], days: want.length }).then(
-      (res) => {
-        if (!live) return;
-        setMonthCache((c) => {
-          const next = { ...c };
-          for (const d of res) next[d.date] = d;
-          return next;
-        });
-      },
-      () => undefined, // the dots are a hint; the day's own lanes load below
-    );
-    return () => {
-      live = false;
-    };
-  }, [month, today, last, monthCache]);
+    cacheRef.current = monthCache;
+  }, [monthCache]);
+  const loadMonth = useCallback(
+    (m: string, force: boolean) => {
+      const want = monthDays(m).filter((d) => d >= today && d <= last);
+      if (!want.length || (!force && want.every((d) => cacheRef.current[d]))) return;
+      bookingApi.availability({ from: want[0], days: want.length }).then(
+        (res) =>
+          setMonthCache((c) => {
+            const next = { ...c };
+            for (const d of res) next[d.date] = d;
+            return next;
+          }),
+        () => undefined, // the dots are a hint; the day's own lanes load below
+      );
+    },
+    [today, last],
+  );
+  useEffect(() => loadMonth(month, false), [month, loadMonth]);
 
-  // the chosen day's lanes, per hour (today's earlier hours included: a walk-in written down late)
-  useEffect(() => {
-    let live = true;
+  // the chosen day's lanes, per hour (today's earlier hours included: a walk-in written down
+  // late). Only the latest answer counts, so a slow reply for another day can't overwrite it.
+  const seq = useRef(0);
+  const loadDay = useCallback(() => {
+    const n = ++seq.current;
     ownerPost<DaySlots>("/api/owner/slots", { key: ownerKey, date })
-      .then((s) => live && setDay(s))
+      .then((s) => {
+        if (n !== seq.current) return;
+        setDay(s);
+        setFreshAt(new Date());
+      })
       .catch((e) => {
         if (e instanceof OwnerApiError && e.code === "unauthorized") return onLoggedOut();
-        if (live) setError(e.message);
+        // a refresh that fails keeps the last lanes on screen (the time shows how old they are)
+        if (n === seq.current && dayRef.current?.date !== date) setError(e.message);
       });
-    return () => {
-      live = false;
-    };
   }, [ownerKey, date, onLoggedOut]);
+  useEffect(() => loadDay(), [loadDay]);
+
+  useLiveRefresh((why) => {
+    loadDay();
+    if (why === "back") loadMonth(month, true);
+  }, 20_000);
+
+  // a cancellation on this page freed lanes
+  const seenChange = useRef(lanesChanged);
+  useEffect(() => {
+    if (seenChange.current === lanesChanged) return;
+    seenChange.current = lanesChanged;
+    loadDay();
+    loadMonth(month, true);
+  }, [lanesChanged, loadDay, loadMonth, month]);
 
   const shown = day?.date === date ? day : null;
   const starts = useMemo(() => shown?.slots.map((s) => s.start) ?? [], [shown]);
@@ -174,9 +213,30 @@ export function DeskEntry({
   const start = picked[0] ?? "";
   const end = picked.length ? slotEnd(picked[picked.length - 1]) : "";
   const span = shown ? shown.slots.filter((s) => picked.includes(s.start)) : [];
-  const short = span.find((s) => s.lanesLeft < lanes);
+  // one lane per shooter: a pair takes 2, a group spreads its people over the hours picked
+  const kind = custom || !pkg ? "lanes" : pkg.format === "duo" ? "pairs" : pkg.format === "group" ? "group" : "lanes";
+  const hoursN = Math.max(hours, 1);
+  const groupN = Number(groupPeople) || 0;
+  const laneCount = kind === "pairs" ? pairs * 2 : kind === "group" ? Math.ceil(groupN / hoursN) : lanes;
+  const tooMany = kind === "group" && laneCount > BOOKING.lanes;
+  const short = tooMany ? undefined : span.find((s) => s.lanesLeft < laneCount);
 
-  const autoPrice = custom ? null : (pkg?.price ?? 0) * lanes * Math.max(hours, 1);
+  const autoPrice =
+    custom || !pkg
+      ? null
+      : kind === "group"
+        ? pkg.price * groupN
+        : kind === "pairs"
+          ? pkg.price * pairs * hoursN
+          : pkg.price * lanes * hoursN;
+  /** How the package price was worked out ("₹3,200 × 2 pairs × 1 h"). */
+  const formula = !pkg
+    ? ""
+    : kind === "group"
+      ? `${formatINR(pkg.price)} × ${groupN} people`
+      : kind === "pairs"
+        ? `${formatINR(pkg.price)} × ${pairs} pair${pairs > 1 ? "s" : ""} × ${hoursN} h`
+        : `${formatINR(pkg.price)} × ${lanes} lane${lanes > 1 ? "s" : ""} × ${hoursN} h`;
   const priceText = lockPrice ? String(autoPrice ?? 0) : (priceEdit ?? (autoPrice === null ? "" : String(autoPrice)));
   const priceNum = priceText === "" ? NaN : Number(priceText);
   const paidNum = paidVia === "none" ? 0 : paid === "" ? NaN : Number(paid);
@@ -190,25 +250,29 @@ export function DeskEntry({
       ? "The range is closed that day. Pick another day."
       : !picked.length
         ? "Pick the hours: click each hour on the grid."
-        : short
-          ? `Only ${short.lanesLeft} lane${short.lanesLeft === 1 ? "" : "s"} free at ${timeLabel(short.start)}. Book fewer lanes or other hours.`
-          : custom && customName.trim().length < 2
-            ? "Type the package name."
-            : !Number.isFinite(priceNum)
-              ? "Enter the price (numbers only)."
-              : priceNum > MAX_RUPEES
-                ? "That price is too high. Check it."
-                : name.trim().length < 2
-                  ? "Enter the customer's name."
-                  : !EMAIL.test(email.trim())
-                    ? "Enter the customer's email: their confirmation goes there."
-                    : phone.trim() && !/^[6-9]\d{9}$/.test(phoneDigits)
-                      ? "Mobile: a 10-digit Indian number, or leave it empty."
-                      : paidVia !== "none" && !(paidNum > 0)
-                        ? "Enter the amount paid, or pick Not paid."
-                        : paidNum > priceNum
-                          ? "Paid can't be more than the price."
-                          : null;
+        : kind === "group" && groupN < BOOKING.group.minPeople
+          ? `Enter how many people (at least ${BOOKING.group.minPeople}).`
+          : tooMany
+            ? `${groupN} people need at least ${Math.ceil(groupN / BOOKING.lanes)} hours (${BOOKING.lanes} lanes an hour). Click more hours.`
+            : short
+              ? `Only ${short.lanesLeft} lane${short.lanesLeft === 1 ? "" : "s"} free at ${timeLabel(short.start)}. Book fewer lanes or other hours.`
+              : custom && customName.trim().length < 2
+                ? "Type the package name."
+                : !Number.isFinite(priceNum)
+                  ? "Enter the price (numbers only)."
+                  : priceNum > MAX_RUPEES
+                    ? "That price is too high. Check it."
+                    : name.trim().length < 2
+                      ? "Enter the customer's name."
+                      : !EMAIL.test(email.trim())
+                        ? "Enter the customer's email: their confirmation goes there."
+                        : phone.trim() && !/^[6-9]\d{9}$/.test(phoneDigits)
+                          ? "Mobile: a 10-digit Indian number, or leave it empty."
+                          : paidVia !== "none" && !(paidNum > 0)
+                            ? "Enter the amount paid, or pick Not paid."
+                            : paidNum > priceNum
+                              ? "Paid can't be more than the price."
+                              : null;
 
   const pickDay = (d: string) => {
     setDate(d);
@@ -263,8 +327,9 @@ export function DeskEntry({
         packageName: custom ? customName.trim() : undefined,
         date,
         start,
-        lanes,
+        lanes: laneCount,
         hours,
+        ...(kind === "group" ? { people: groupN } : {}),
         name: name.trim(),
         phone,
         email: email.trim(),
@@ -283,11 +348,16 @@ export function DeskEntry({
       if (err instanceof OwnerApiError && err.code !== "network") setRequestId(newRequestId());
       setBusy(false);
       // lanes may have changed meanwhile: reload the day
-      ownerPost<DaySlots>("/api/owner/slots", { key: ownerKey, date }).then(setDay, () => undefined);
+      loadDay();
     }
   };
 
-  const laneWord = `${lanes} lane${lanes > 1 ? "s" : ""}`;
+  const laneWord =
+    kind === "group"
+      ? `${groupN} people · ${laneCount} lane${laneCount > 1 ? "s" : ""}`
+      : kind === "pairs"
+        ? `${pairs} pair${pairs > 1 ? "s" : ""} · ${laneCount} lanes`
+        : `${lanes} lane${lanes > 1 ? "s" : ""}`;
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-6 border border-blue/40 bg-ink-2 p-4 sm:p-5">
@@ -328,7 +398,25 @@ export function DeskEntry({
         <div ref={times} className="flex scroll-mt-4 flex-col gap-4">
           <div className="flex items-baseline justify-between gap-3">
             <span className="eyebrow text-[0.65rem] text-mute">Hours · {dateLabel(date).short}</span>
-            <span className="data text-[0.65rem] text-mute">click hours · dots = lanes free</span>
+            <span className="data flex items-center gap-2 text-[0.65rem] text-mute">
+              <span className="hidden sm:inline">click hours · dots = lanes free ·</span>
+              <span aria-live="off">
+                {freshAt
+                  ? `updated ${freshAt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", second: "2-digit" })}`
+                  : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  loadDay();
+                  loadMonth(month, true);
+                }}
+                aria-label="Refresh the lanes"
+                className="underline underline-offset-4 hover:text-bone"
+              >
+                refresh
+              </button>
+            </span>
           </div>
           {!shown ? (
             <div className="grid grid-cols-3 gap-2">
@@ -344,7 +432,7 @@ export function DeskEntry({
             <div role="group" aria-label="Hours" className="grid grid-cols-3 gap-2">
               {shown.slots.map((s) => {
                 const on = picked.includes(s.start);
-                const lacking = on && s.lanesLeft < lanes;
+                const lacking = on && s.lanesLeft < laneCount;
                 const full = s.lanesLeft === 0;
                 return (
                   <button
@@ -389,34 +477,130 @@ export function DeskEntry({
           )}
           {pickNote && <p className="text-xs text-mute">{pickNote}</p>}
 
-          <div className="flex flex-col gap-1.5">
-            <span className="eyebrow text-[0.65rem] text-mute">Lanes</span>
-            <div className="grid grid-cols-7 border border-steel" role="radiogroup" aria-label="Lanes">
-              {Array.from({ length: BOOKING.lanes }, (_, i) => i + 1).map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  role="radio"
-                  aria-checked={lanes === n}
-                  onClick={() => setLanes(n)}
-                  className={`eyebrow py-2.5 transition-colors ${lanes === n ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Label text="Package" wide={!custom}>
+              <select value={packageId} onChange={(e) => choosePackage(e.target.value)} className={field}>
+                {LIVE.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {formatINR(p.price)}{" "}
+                    {p.format === "group" ? "per person" : p.format === "duo" ? "per pair, per hour" : "per lane-hour"}
+                  </option>
+                ))}
+                {!lockPrice && <option value={CUSTOM_PACKAGE}>Other: type a name…</option>}
+              </select>
+            </Label>
+            {custom && (
+              <Label text="Package name">
+                <input
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  maxLength={40}
+                  placeholder="Birthday party, School group…"
+                  className={field}
+                />
+              </Label>
+            )}
           </div>
 
+          {kind === "lanes" && (
+            <div className="flex flex-col gap-1.5">
+              <span className="eyebrow text-[0.65rem] text-mute">Lanes</span>
+              <div className="grid grid-cols-7 border border-steel" role="radiogroup" aria-label="Lanes">
+                {Array.from({ length: BOOKING.lanes }, (_, i) => i + 1).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={lanes === n}
+                    onClick={() => setLanes(n)}
+                    className={`eyebrow py-2.5 transition-colors ${lanes === n ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {kind === "pairs" && (
+            <div className="flex flex-col gap-1.5">
+              <span className="eyebrow text-[0.65rem] text-mute">Pairs · 2 lanes each (one per person)</span>
+              <div className="grid grid-cols-3 border border-steel" role="radiogroup" aria-label="Pairs">
+                {Array.from({ length: Math.floor(BOOKING.lanes / 2) }, (_, i) => i + 1).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={pairs === n}
+                    onClick={() => setPairs(n)}
+                    className={`eyebrow py-2.5 transition-colors ${pairs === n ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
+                  >
+                    {n} pair{n > 1 ? "s" : ""} · {n * 2} lanes
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {kind === "group" && (
+            <div className="flex flex-col gap-1.5">
+              <span className="eyebrow text-[0.65rem] text-mute">People · one lane each</span>
+              <div className="flex items-stretch gap-2">
+                <div className="flex items-stretch border border-steel">
+                  <button
+                    type="button"
+                    onClick={() => setGroupPeople(String(Math.max(BOOKING.group.minPeople, groupN - 1)))}
+                    aria-label="One person less"
+                    className="px-4 text-lg text-bone"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    aria-label="People"
+                    value={groupPeople}
+                    onChange={(e) =>
+                      setGroupPeople(
+                        e.target.value
+                          .replace(/\D/g, "")
+                          .replace(/^0+(?=\d)/, "")
+                          .slice(0, 3),
+                      )
+                    }
+                    className="data w-16 border-x border-steel bg-ink py-2.5 text-center text-bone focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setGroupPeople(String(groupN + 1))}
+                    aria-label="One person more"
+                    className="px-4 text-lg text-bone"
+                  >
+                    +
+                  </button>
+                </div>
+                <p className="self-center text-xs text-mute">
+                  {!picked.length
+                    ? `Pick the hours: the people spread over them (${BOOKING.lanes} lanes an hour).`
+                    : tooMany
+                      ? `Too many for ${hoursN} h: click more hours.`
+                      : `${laneCount} lanes × ${hoursN} h${hoursN > 1 ? ` · ${batchesLabel({ people: groupN, lanes: laneCount, hours: hoursN })}` : ""}`}
+                </p>
+              </div>
+            </div>
+          )}
+
           <div
-            className={`flex items-start justify-between gap-3 border p-3 text-sm ${short ? "border-red/50 bg-red/10 text-bone" : picked.length ? "border-blue/40 text-bone" : "border-steel text-mute"}`}
+            className={`flex items-start justify-between gap-3 border p-3 text-sm ${short || tooMany ? "border-red/50 bg-red/10 text-bone" : picked.length ? "border-blue/40 text-bone" : "border-steel text-mute"}`}
             aria-live="polite"
           >
             <span>
               {!picked.length
                 ? "Click the hours on the grid: one, or several next to each other."
-                : short
-                  ? `Only ${short.lanesLeft} lane${short.lanesLeft === 1 ? "" : "s"} free at ${timeLabel(short.start)}. Book fewer lanes or other hours.`
-                  : `${laneWord} · ${timeLabel(start)} – ${timeLabel(end)} (${hours} h) · free right now`}
+                : tooMany
+                  ? `${groupN} people need at least ${Math.ceil(groupN / BOOKING.lanes)} hours (${BOOKING.lanes} lanes an hour). Click more hours.`
+                  : short
+                    ? `Only ${short.lanesLeft} lane${short.lanesLeft === 1 ? "" : "s"} free at ${timeLabel(short.start)}. Book fewer lanes or other hours.`
+                    : `${laneWord} · ${timeLabel(start)} – ${timeLabel(end)} (${hours} h) · free right now`}
             </span>
             {picked.length > 0 && (
               <button
@@ -435,36 +619,10 @@ export function DeskEntry({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Label text="Package">
-          <select value={packageId} onChange={(e) => choosePackage(e.target.value)} className={field}>
-            {LIVE.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {formatINR(p.price)} per lane-hour
-              </option>
-            ))}
-            {!lockPrice && <option value={CUSTOM_PACKAGE}>Other: type a name…</option>}
-          </select>
-        </Label>
-        {custom ? (
-          <Label text="Package name">
-            <input
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
-              maxLength={40}
-              placeholder="Birthday party, School group, Corporate…"
-              className={field}
-            />
-          </Label>
-        ) : (
-          <span className="hidden sm:block" />
-        )}
         {lockPrice ? (
           <Label text="Price · package price, set by the owner">
             <RupeeInput value={priceText} readOnly label="Price in rupees" />
-            <span className="text-xs text-mute">
-              {formatINR(pkg?.price ?? 0)} × {laneWord} × {Math.max(hours, 1)} h. For a discount or franchise rate, ask
-              the owner.
-            </span>
+            <span className="text-xs text-mute">{formula}. For a discount or franchise rate, ask the owner.</span>
           </Label>
         ) : (
           <Label
@@ -472,7 +630,7 @@ export function DeskEntry({
               custom
                 ? "Price · total for this booking"
                 : priceEdit === null
-                  ? `Price · ${formatINR(pkg?.price ?? 0)} × ${laneWord} × ${Math.max(hours, 1)} h`
+                  ? `Price · ${formula}`
                   : "Price · set by hand"
             }
           >

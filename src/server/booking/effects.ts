@@ -37,12 +37,12 @@ export function bookingEventText(row: BookingRow, cfg: Env) {
       ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
       : `Paid ${v.amount} online · ${row.paymentId ?? ""}`;
   return {
-    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${row.lanes > 1 ? `${row.lanes} lanes · ` : ""}${v.pkgName} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
+    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${v.group ? "" : row.lanes > 1 ? `${row.lanes} lanes · ` : ""}${v.pkgName}${v.group ? ` · ${row.people} people · ${row.lanes} lanes` : ""} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
     description: [
       ...[
         [row.name, row.phone ? formatPhone(row.phone) : "", row.email].filter(Boolean).join(" · "),
         v.loadout ? `${v.pkgLine} · ${v.loadout}` : v.pkgLine,
-        row.lanes > 1 ? `${row.lanes} lanes · ${v.time}` : "",
+        v.group ? `${v.groupLine} · ${v.time}` : row.lanes > 1 ? `${row.lanes} lanes · ${v.time}` : "",
         desk ? `Price ${row.total === 0 ? "no charge" : v.total}` : "",
         paidLine,
         v.advance

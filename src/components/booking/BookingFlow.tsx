@@ -7,10 +7,14 @@ import { ArrowRightIcon, CloseIcon, PhoneIcon, WhatsAppIcon } from "@/components
 import { PACKAGES, formatINR } from "@/content/packages";
 import { SITE } from "@/content/site";
 import { bookingApi } from "@/lib/booking/api";
-import { BOOKINGS_ENABLED } from "@/lib/booking/config";
+import { BOOKING, BOOKINGS_ENABLED } from "@/lib/booking/config";
+import { batchesLabel, groupPlan, isGroup, planFor, priceFor, type NoFit } from "@/lib/booking/plan";
+import { useLiveRefresh } from "@/lib/live-refresh";
 import { detailsSchema, emptyForm, type Details, type FormState } from "@/lib/booking/schema";
-import { dateLabel, timeLabel } from "@/lib/booking/slots";
+import { addHours, dateLabel, timeLabel } from "@/lib/booking/slots";
 import { BookingError, type Booking, type DayAvailability, type HoldResponse } from "@/lib/booking/types";
+import { FlowDialog } from "./FlowDialog";
+import { GroupSize } from "./GroupSize";
 import { telHref, whatsappHref } from "@/lib/contact";
 import { sfx } from "@/lib/sound/store";
 import { MockCheckout } from "./MockCheckout";
@@ -95,6 +99,13 @@ export function BookingFlow({
 
   const pkg = useMemo(() => LIVE.find((p) => p.id === packageId), [packageId]);
   const stepIndex = STEPS.findIndex((s) => s.id === step);
+  // the Group package: how many people (one lane each; batches when more than the lanes)
+  const [people, setPeople] = useState<number>(BOOKING.group.minPeople);
+  const group = !!pkg && isGroup(pkg);
+  const plan = pkg ? planFor(pkg, people) : { people: 1, lanes: 1, hours: 1 };
+  const price = pkg ? priceFor(pkg, people) : 0;
+  /** Our own popups: a group in batches, or more people than we take online. */
+  const [popup, setPopup] = useState<"batches" | "too-many" | null>(null);
 
   // availability: fetched as soon as the booking opens (while the visitor picks a
   // package), so the slot step shows straight away; refetched if it's over a minute old
@@ -118,6 +129,61 @@ export function BookingFlow({
       live = false;
     };
   }, [step, days]);
+
+  // while the times are on screen, keep them current: every 30 seconds (tab visible), and
+  // at once when the visitor comes back to the tab. Lanes booked meanwhile (online, or at
+  // the counter) disappear without a reload; StepSlot re-reads a month it shows too.
+  const [freshKey, setFreshKey] = useState(0);
+  const refreshDays = useCallback(() => {
+    bookingApi.availability().then(
+      (res) => {
+        daysAt.current = Date.now();
+        setDays(res);
+        setFreshKey((k) => k + 1);
+        // past midnight the strip moves on: a day that left it isn't bookable any more
+        setDate((d) => (d && d < res[0].date ? firstOpenDate(res) : d));
+      },
+      () => undefined, // keep what's shown; the next refresh tries again
+    );
+  }, []);
+  useLiveRefresh(refreshDays, 30_000, step === "slot");
+
+  /** Why a time doesn't work for this booking, in words (`now`: it worked a moment ago). */
+  const whyNot = useCallback(
+    (start: string, fit: NoFit, now: boolean) => {
+      const t = timeLabel(start);
+      if (fit.why === "short") {
+        const lanesFree = `${timeLabel(fit.at)} has only ${fit.free} lane${fit.free === 1 ? "" : "s"} free${now ? " now" : ""}`;
+        return group
+          ? `${lanesFree}; your group needs ${plan.lanes}${plan.hours > 1 ? " in each hour" : ""}. Pick another time.`
+          : `${lanesFree}. ${pkg?.name ?? "This package"} needs ${plan.lanes}, one for each of you. Pick another time.`;
+      }
+      if (fit.why === "past") return `${t} has just closed for booking. Pick another time.`;
+      if (fit.why === "full") return `${t} ${now ? "just filled up" : "is full"}. Pick another time.`;
+      return `${plan.hours} batches from ${t} would run past closing. Pick an earlier time.`;
+    },
+    [group, pkg?.name, plan.hours, plan.lanes],
+  );
+
+  /** The chosen time stopped fitting while they looked (or the group grew): unpick it and say so. */
+  const onTaken = useCallback(
+    (start: string, fit: NoFit) => {
+      setStart(undefined);
+      setNotice(whyNot(start, fit, true));
+    },
+    [whyNot],
+  );
+
+  /** People changed (Group): new advance, and the batches popup the first time it goes past the lanes. */
+  const changePeople = (n: number) => {
+    const { minPeople, maxPeople } = BOOKING.group;
+    if (n > maxPeople) return setPopup("too-many");
+    const next = Math.max(minPeople, n);
+    if (groupPlan(next).hours > 1 && groupPlan(people).hours === 1) setPopup("batches");
+    setPeople(next);
+    setAdvance(undefined);
+    setNotice(null);
+  };
 
   // new step: move focus to its heading and scroll the panel to the top
   useEffect(() => {
@@ -166,6 +232,7 @@ export function BookingFlow({
           start,
           customer,
           consent: true,
+          ...(group ? { people } : {}),
           ...(advance ? { advance } : {}),
         });
         setHold(h);
@@ -212,6 +279,7 @@ export function BookingFlow({
           start,
           customer,
           consent: true,
+          ...(group ? { people } : {}),
           ...(advance ? { advance } : {}),
         });
         setHold(h);
@@ -283,7 +351,7 @@ export function BookingFlow({
         keyId: hold.payment.keyId,
         orderId: hold.payment.orderId,
         amount: hold.amount,
-        description: `${pkg.name} · ${dateLabel(date).short}, ${timeLabel(start)}${
+        description: `${pkg.name}${group ? ` × ${people}` : ""} · ${dateLabel(date).short}, ${timeLabel(start)}${
           hold.advance ? ` · advance (${formatINR((hold.total - hold.amount) / 100)} at the counter)` : ""
         }`,
         prefill: { name: details.name, email: details.email, contact: `+91${details.phone}` },
@@ -314,14 +382,21 @@ export function BookingFlow({
     step === "pay" && pkg
       ? advance
         ? `Pay ${formatINR(advance)} advance`
-        : `Pay ${formatINR(pkg.price)}`
+        : `Pay ${formatINR(price)}`
       : step === "details"
         ? busy
           ? "Holding your lane…"
           : "Hold lane & review"
         : "Continue";
   const title = step === "done" ? "You're booked" : STEPS[stepIndex].title;
-  const summary = [pkg?.name, date && dateLabel(date).short, start && timeLabel(start)].filter(Boolean).join(" · ");
+  const summary = [
+    pkg?.name,
+    group && `${people} people`,
+    date && dateLabel(date).short,
+    start && (plan.hours > 1 ? `${timeLabel(start)}–${timeLabel(addHours(start, plan.hours))}` : timeLabel(start)),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div ref={root} className={`relative flex flex-col bg-ink ${variant === "drawer" ? "h-full" : "min-h-[640px]"}`}>
@@ -369,7 +444,26 @@ export function BookingFlow({
       )}
 
       <div ref={body} data-lenis-prevent className="flex-1 overflow-y-auto overscroll-contain px-5 py-6 sm:px-7">
-        {step === "experience" && <StepExperience packages={LIVE} value={packageId} onChange={setPackageId} />}
+        {step === "experience" && (
+          <StepExperience
+            packages={LIVE}
+            value={packageId}
+            onChange={(id) => {
+              setPackageId(id);
+              setAdvance(undefined);
+            }}
+          />
+        )}
+        {step === "slot" && group && pkg && (
+          <div className="mb-7">
+            <GroupSize
+              people={people}
+              pricePerPerson={pkg.price}
+              onChange={changePeople}
+              onTooMany={() => setPopup("too-many")}
+            />
+          </div>
+        )}
         {step === "slot" && (
           <StepSlot
             days={days}
@@ -380,7 +474,14 @@ export function BookingFlow({
               setDate(d);
               setStart(undefined);
             }}
-            onStart={setStart}
+            onStart={(s) => {
+              setStart(s);
+              setNotice(null);
+            }}
+            onTaken={onTaken}
+            freshKey={freshKey}
+            plan={plan}
+            onShort={(st, fit) => setNotice(whyNot(st, fit, false))}
           />
         )}
         {step === "details" && pkg && (
@@ -401,6 +502,8 @@ export function BookingFlow({
         {step === "pay" && pkg && date && start && details && hold && (
           <StepPay
             pkg={pkg}
+            price={price}
+            plan={plan}
             date={date}
             start={start}
             details={details}
@@ -458,6 +561,83 @@ export function BookingFlow({
             </ButtonLink>
           )}
         </footer>
+      )}
+
+      {popup === "batches" && (
+        <FlowDialog
+          eyebrow={`Group of ${people}`}
+          title={`${plan.hours} batches, back to back`}
+          onClose={() => setPopup(null)}
+          actions={
+            <>
+              <Button icon="none" className="w-full" onClick={() => setPopup(null)}>
+                Got it
+              </Button>
+              <Button
+                variant="secondary"
+                icon="none"
+                className="w-full"
+                onClick={() => {
+                  setPopup(null);
+                  changePeople(BOOKING.lanes);
+                }}
+              >
+                Make it {BOOKING.lanes} people
+              </Button>
+            </>
+          }
+        >
+          <p>
+            The range has {BOOKING.lanes} lanes, so your {people} shooters go in {batchesLabel(plan)}: the first batch
+            shoots for an hour, then the next. That&apos;s {plan.hours} hours in all, one booking, one payment.
+          </p>
+          <p className="text-mute">
+            Pick a start time: only times with {plan.lanes} lanes free for{" "}
+            {plan.hours === 2 ? "both hours" : `all ${plan.hours} hours`} are open.
+          </p>
+        </FlowDialog>
+      )}
+      {popup === "too-many" && (
+        <FlowDialog
+          eyebrow="Big group"
+          title={`More than ${BOOKING.group.maxPeople} people?`}
+          onClose={() => setPopup(null)}
+          actions={
+            <>
+              <ButtonLink
+                href={whatsappHref(
+                  `Hi Trix Arena! We're a group of more than ${BOOKING.group.maxPeople} people${date ? `, thinking of ${dateLabel(date).long}` : ""}. Can you help us book?`,
+                )}
+                target="_blank"
+                rel="noreferrer"
+                icon="none"
+                className="w-full"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <WhatsAppIcon className="size-5" /> WhatsApp us
+                </span>
+              </ButtonLink>
+              <ButtonLink href={telHref()} variant="secondary" icon="none" className="w-full">
+                <span className="inline-flex items-center gap-2.5">
+                  <PhoneIcon className="size-5" /> Call {SITE.phone.primary}
+                </span>
+              </ButtonLink>
+              <button
+                type="button"
+                onClick={() => setPopup(null)}
+                className="mt-1 self-center text-sm text-mute underline underline-offset-4 hover:text-bone"
+              >
+                Back
+              </button>
+            </>
+          }
+        >
+          <p>
+            Online booking takes up to {BOOKING.group.maxPeople} people (
+            {Math.ceil(BOOKING.group.maxPeople / BOOKING.lanes)} batches of {BOOKING.lanes}). For a bigger group, call
+            or WhatsApp us and we&apos;ll plan the batches with you.
+          </p>
+        </FlowDialog>
       )}
 
       {checkout && hold && pkg && (

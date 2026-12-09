@@ -138,6 +138,7 @@ describe("desk entries (added on the owner page)", () => {
       entry({
         start: "16:00",
         packageId: "couple-date",
+        lanes: 2, // one pair: a lane each
         price: 2500,
         paid: 2500,
         paidVia: "online",

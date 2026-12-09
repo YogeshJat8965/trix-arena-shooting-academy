@@ -9,7 +9,8 @@ import { PACKAGES, formatINR, totalPellets } from "@/content/packages";
 import { SITE } from "@/content/site";
 import { mapsHref } from "@/lib/contact";
 import { googleCalendarHref } from "@/lib/booking/links";
-import { dateLabel, timeRange } from "@/lib/booking/slots";
+import { batchesLabel } from "@/lib/booking/plan";
+import { dateLabel, timeLabel, toMinutes } from "@/lib/booking/slots";
 import type { Booking } from "@/lib/booking/types";
 
 /**
@@ -25,7 +26,14 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
   const first = booking.customer.name.split(" ")[0];
   const blue = booking.customer.blueName || first;
   const red = booking.customer.redName || "Player Red";
-  const when = `${dateLabel(booking.date).short} · ${timeRange(booking.start)}`;
+  const group = pkg.format === "group";
+  const hours = Math.max(1, (toMinutes(booking.end) - toMinutes(booking.start)) / 60);
+  const time = `${timeLabel(booking.start)} – ${timeLabel(booking.end)}`;
+  const when = `${dateLabel(booking.date).short} · ${time}`;
+  /** "10 people · 5 lanes · 2 batches of 5" (a group). */
+  const groupLine = group
+    ? `${booking.people} people · ${booking.lanes} lanes${hours > 1 ? ` · ${batchesLabel({ people: booking.people, lanes: booking.lanes, hours })}` : ""}`
+    : "";
 
   useEffect(() => {
     QRCode.toDataURL(`TRIX-ARENA:${booking.code}`, {
@@ -52,7 +60,7 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
   };
 
   const share = `https://wa.me/?text=${encodeURIComponent(
-    `Lane booked at Trix Arena! ${pkg.name}, ${when}. Booking ${booking.code}.${duo ? ` ${blue} vs ${red}. Who's the better shot?` : ""}`,
+    `${booking.lanes > 1 ? "Lanes" : "Lane"} booked at Trix Arena! ${pkg.name}${group ? ` for ${booking.people}` : ""}, ${when}. Booking ${booking.code}.${duo ? ` ${blue} vs ${red}. Who's the better shot?` : ""}`,
   )}`;
 
   return (
@@ -74,7 +82,9 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
           </svg>
         </span>
         <div>
-          <p className="font-display text-3xl leading-none font-extrabold uppercase">Lane booked.</p>
+          <p className="font-display text-3xl leading-none font-extrabold uppercase">
+            {booking.lanes > 1 ? "Lanes booked." : "Lane booked."}
+          </p>
           <p className="mt-1 text-sm text-mute">
             Confirmation sent to {booking.customer.email}.{demo && " Test booking: no money was taken."}
           </p>
@@ -116,6 +126,7 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
                   {booking.customer.name}
                 </p>
               )}
+              {group && <p className="data mt-1.5 text-[0.75rem] text-paper-mute">{groupLine}</p>}
             </div>
             <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 text-sm sm:grid-cols-2 sm:gap-x-4">
               <div className="col-span-2">
@@ -123,7 +134,7 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
                 <dd className="data mt-0.5 text-[0.8rem]">
                   <span className="font-semibold">{dateLabel(booking.date).short}</span>
                   <br />
-                  {timeRange(booking.start)}
+                  {time}
                 </dd>
               </div>
               <div>
@@ -131,7 +142,7 @@ export function RangePass({ booking, demo = false }: { booking: Booking; demo?: 
                 <dd className="data mt-0.5 text-[0.8rem]">
                   {pkg.loadout.length} guns
                   <br />
-                  {totalPellets(pkg)} pellets
+                  {totalPellets(pkg)} pellets{group ? " each" : ""}
                 </dd>
               </div>
               <div>

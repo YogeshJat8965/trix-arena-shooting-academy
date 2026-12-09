@@ -1,5 +1,6 @@
 import { CrosshairIcon } from "@/components/ui/icons";
 import { formatINR, totalPellets, type Package } from "@/content/packages";
+import { BOOKING } from "@/lib/booking/config";
 
 /** Step 1: pick the experience. Radio cards. */
 export function StepExperience({
@@ -43,7 +44,12 @@ export function StepExperience({
             </span>
             <span className="min-w-0 flex-1">
               <span className="eyebrow block text-[0.65rem] text-mute">
-                {p.format === "duo" ? "Duo" : "Solo"} · {totalPellets(p)} pellets
+                {p.format === "group"
+                  ? `Group · ${BOOKING.group.minPeople}–${BOOKING.group.maxPeople}`
+                  : p.format === "duo"
+                    ? "Duo"
+                    : "Solo"}{" "}
+                · {totalPellets(p)} pellets{p.format === "group" ? " each" : ""}
               </span>
               <span className="font-display mt-1 block text-2xl leading-none font-extrabold uppercase">{p.name}</span>
               <span className="mt-1 block truncate text-sm text-mute">{p.hook}</span>

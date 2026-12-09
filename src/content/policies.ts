@@ -38,8 +38,8 @@ export const TERMS: Policy = {
   intro:
     "What you agree to when you book a lane with us. Short, because the range rules matter more than the fine print.",
   summary: [
-    "A booking is one lane, one time slot, and the package you chose.",
-    "You pay in full online; the booking is confirmed when the payment goes through.",
+    "A booking is one lane per shooter, at the time you picked, for the package you chose.",
+    "You pay online, in full or an advance (₹500 per person for a Group); the booking is confirmed when the payment goes through.",
     "Shooters are 12+, under-18s with a parent or guardian, and everyone follows the range officer.",
     "Reschedule free up to 24 hours before. No online cancellations.",
   ],
@@ -57,7 +57,7 @@ export const TERMS: Policy = {
       id: "bookings",
       heading: "Bookings",
       body: [
-        "A booking is for one lane, at one time slot, for the package you choose, with that package's number of shooters, guns and pellets as shown on the site.",
+        "A booking is for one lane per shooter (so two for a Couple Date, Bro Code or Sis Code, and one per person for a Group), at the time you choose, for the package you choose, with that package's number of shooters, guns and pellets as shown on the site. A Group bigger than our lanes shoots in batches, back to back, as shown when you book.",
         "While you pay, we hold the lane for you for 10 minutes. If the payment doesn't finish in that time, the lane goes back on sale. Your booking is confirmed only when the payment succeeds: you'll see your Range Pass and get a confirmation email with your booking code.",
         "A session takes about an hour, safety briefing included. Please arrive 10 minutes before your slot. Arriving late shortens your session; it doesn't move it.",
       ],
@@ -257,7 +257,7 @@ export const REFUNDS: Policy = {
       id: "advance",
       heading: "Advance bookings",
       body: [
-        "When you book online you can pay in full, or pay a ₹500 or ₹1,000 advance and the rest at the counter on the day (cash, UPI or card).",
+        "When you book online you can pay in full, or pay a ₹500 or ₹1,000 advance (for a Group, ₹500 per person) and the rest at the counter on the day (cash, UPI or card).",
         "The advance holds your lane for you and is non-refundable, including if you don't turn up. You can still reschedule (below): the advance moves with your booking.",
       ],
     },

@@ -31,8 +31,10 @@ export type HoldRequest = {
   start: string;
   customer: Customer;
   consent: true;
-  /** ₹ to pay now as an advance (one of BOOKING.advanceOptions); absent = pay in full. */
+  /** ₹ to pay now as an advance (see advanceChoices); absent = pay in full. */
   advance?: number;
+  /** The Group package: how many people (3–21). Ignored for the others. */
+  people?: number;
 };
 
 export type HoldResponse = {
@@ -63,7 +65,9 @@ export type Booking = {
   date: string;
   start: string;
   end: string;
-  people: 1 | 2;
+  /** Shooters (a group: everyone), and lanes taken in each hour. */
+  people: number;
+  lanes: number;
   customer: Customer;
   /** In rupees, paid online (the full price or the advance). */
   amount: number;

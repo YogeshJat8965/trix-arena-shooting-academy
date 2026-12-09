@@ -159,7 +159,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "We're more than two people. Can we come together?",
-    a: "Yes. Book one lane per package, or call us for birthdays, office outings and bigger groups.",
+    a: "Yes. Two of you: Couple Date, Bro Code or Sis Code. Three or more: the Group package, ₹1,500 per person, up to 21 people, a lane each. More than 7 of you? You shoot in batches, back to back (10 people = 2 batches of 5). Bigger than 21, or planning a birthday or office outing? Call or WhatsApp us.",
   },
   {
     q: "How do I pay?",

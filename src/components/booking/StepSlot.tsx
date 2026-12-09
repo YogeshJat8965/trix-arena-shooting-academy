@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bookingApi } from "@/lib/booking/api";
 import { BOOKING } from "@/lib/booking/config";
+import { fitAt, fittingStarts, spanOf, type NoFit, type Plan } from "@/lib/booking/plan";
 import { addDays, dateLabel, istNow, timeLabel } from "@/lib/booking/slots";
 import type { DayAvailability } from "@/lib/booking/types";
 import { MonthPicker, monthDays, monthOf } from "./MonthPicker";
@@ -22,7 +23,12 @@ function Lanes({ left }: { left: number }) {
 
 /**
  * Step 2: the quick date strip (next 14 days), a month calendar for any day up to a year
- * ahead (loaded a month at a time), then one-hour slots with lanes left.
+ * ahead (loaded a month at a time), then one-hour slots with lanes left. A booking takes a
+ * lane per shooter (`plan`: a duo 2, a group its people, in batches when there are more
+ * than the lanes), so a time is open only if that many lanes are free for every hour it
+ * covers; a time that's too full says so when tapped (`onShort`). The flow refreshes the
+ * strip while this is on screen (`freshKey` goes up each time); an open month is re-read
+ * with it, and a chosen time that no longer fits is handed back (`onTaken`).
  */
 export function StepSlot({
   days,
@@ -31,6 +37,10 @@ export function StepSlot({
   onDate,
   onStart,
   today,
+  freshKey = 0,
+  onTaken,
+  plan = { people: 1, lanes: 1, hours: 1 },
+  onShort,
 }: {
   days: DayAvailability[] | null;
   date?: string;
@@ -38,6 +48,14 @@ export function StepSlot({
   onDate: (d: string) => void;
   onStart: (s: string) => void;
   today?: string;
+  /** Goes up each time the flow re-read availability. */
+  freshKey?: number;
+  /** The chosen time doesn't fit any more (filled up, closed, or the group grew). */
+  onTaken?: (start: string, why: NoFit) => void;
+  /** Lanes per hour and hours this booking needs. */
+  plan?: Plan;
+  /** A time that's open but too full for this booking was tapped. */
+  onShort?: (start: string, why: NoFit) => void;
 }) {
   const todayStr = today ?? istNow(new Date()).date;
   const last = addDays(todayStr, BOOKING.daysAhead - 1);
@@ -62,14 +80,22 @@ export function StepSlot({
       times.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }),
     );
   };
-  const freeOn = (d: DayAvailability) => d.slots.filter((s) => s.status === "open" || s.status === "few").length;
+  const { lanes: needLanes, hours: needHours } = plan;
+  const need = { lanes: needLanes, hours: needHours };
+  /** Start times on a day where this booking fits. */
+  const freeOn = (d: DayAvailability) => fittingStarts(d, need);
+  const span = start ? spanOf(start, needHours) : null;
 
-  // the calendar's month: fetch the days we don't have yet (one request per month)
+  // the calendar's month: fetch the days we don't have yet (one request per month), and
+  // fetch it again when the flow refreshed (so a later day's lanes stay current too)
+  const monthFresh = useRef<Record<string, number>>({});
   useEffect(() => {
     if (!open) return;
     const all = monthDays(month);
     const want = all.filter((d) => d >= todayStr && d <= last);
-    if (!want.length || want.every((d) => strip.has(d) || cache[d])) return;
+    const stale = (monthFresh.current[month] ?? 0) !== freshKey;
+    if (!want.length || (!stale && want.every((d) => strip.has(d) || cache[d]))) return;
+    monthFresh.current[month] = freshKey;
     let live = true;
     bookingApi.availability({ from: want[0], days: want.length }).then(
       (res) => {
@@ -86,7 +112,15 @@ export function StepSlot({
     return () => {
       live = false;
     };
-  }, [open, month, todayStr, last, strip, cache]);
+  }, [open, month, todayStr, last, strip, cache, freshKey]);
+
+  // the chosen time stopped fitting (booked by someone else, its booking window closed, or
+  // the group got bigger than it has room for)
+  useEffect(() => {
+    if (!start || !day) return;
+    const fit = fitAt(day, start, { lanes: needLanes, hours: needHours });
+    if (!fit.ok) onTaken?.(start, fit);
+  }, [day, start, needLanes, needHours, onTaken]);
 
   return (
     <div className="flex flex-col gap-7">
@@ -112,7 +146,7 @@ export function StepSlot({
                 type="button"
                 role="radio"
                 aria-checked={on}
-                aria-label={`${l.long}${dead ? ", fully booked" : `, ${free} slots free`}`}
+                aria-label={`${l.long}${dead ? ", fully booked" : `, ${free} times free`}`}
                 disabled={dead}
                 onClick={() => onDate(d.date)}
                 className={`flex w-[68px] shrink-0 flex-col items-center gap-1 border py-2.5 transition-colors ${
@@ -151,6 +185,7 @@ export function StepSlot({
             last={last}
             selected={date}
             dayOf={dayOf}
+            freeOn={freeOn}
             onMonth={setMonth}
             onPick={pickFromCalendar}
           />
@@ -165,7 +200,11 @@ export function StepSlot({
       <div ref={times} className="scroll-mt-4">
         <div className="flex items-baseline justify-between gap-4">
           <span className="eyebrow text-mute">Pick a time{date ? ` · ${dateLabel(date).short}` : ""}</span>
-          <span className="data text-[0.65rem] text-mute">1 hour · {BOOKING.lanes} lanes</span>
+          <span className="data shrink-0 text-right text-[0.65rem] whitespace-nowrap text-mute">
+            {needLanes > 1 || needHours > 1
+              ? `needs ${needLanes} lanes${needHours > 1 ? ` × ${needHours} h` : ""}`
+              : `1 hour · ${BOOKING.lanes} lanes`}
+          </span>
         </div>
         {!day ? (
           <div className="mt-3 grid grid-cols-3 gap-2">
@@ -178,34 +217,65 @@ export function StepSlot({
             {day.slots.map((s) => {
               const on = s.start === start;
               const dead = s.status === "full" || s.status === "past";
+              const fit = dead ? null : fitAt(day, s.start, need);
+              // open, but not enough lanes for this booking (in this hour or a later one)
+              const short = fit && !fit.ok ? fit : null;
+              // a group in batches: the later hours of the chosen time
+              const inSpan = !on && !!span && span.starts.includes(s.start);
+              const shortText = !short
+                ? ""
+                : short.why === "short"
+                  ? short.at === s.start
+                    ? `${s.lanesLeft} left · need ${needLanes}`
+                    : `${timeLabel(short.at, true)} too full`
+                  : "too late";
               return (
                 <button
                   key={s.start}
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  aria-label={`${timeLabel(s.start)}, ${dead ? STATUS_TEXT[s.status] : `${s.lanesLeft} of ${BOOKING.lanes} lanes free`}`}
+                  aria-disabled={short ? true : undefined}
+                  aria-label={`${timeLabel(s.start)}, ${
+                    dead
+                      ? STATUS_TEXT[s.status]
+                      : `${s.lanesLeft} of ${BOOKING.lanes} lanes free${short ? `, not enough for this booking` : ""}`
+                  }`}
                   disabled={dead}
-                  onClick={() => onStart(s.start)}
+                  onClick={() => (short ? onShort?.(s.start, short) : onStart(s.start))}
                   className={`flex flex-col items-start gap-2 border p-3 text-left transition-colors ${
                     on
                       ? "border-red bg-ink-3"
-                      : dead
-                        ? "border-steel/50 text-steel"
-                        : "border-steel hover:border-bone/40"
+                      : inSpan
+                        ? "border-red/50 bg-ink-3/60"
+                        : dead
+                          ? "border-steel/50 text-steel"
+                          : short
+                            ? "border-steel/50"
+                            : "border-steel hover:border-bone/40"
                   }`}
                 >
-                  <span className={`data text-base ${dead ? "text-steel line-through" : "text-bone"}`}>
+                  <span
+                    className={`data text-base ${dead ? "text-steel line-through" : short ? "text-mute" : "text-bone"}`}
+                  >
                     {timeLabel(s.start, true)}
                   </span>
                   <span
                     className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.65rem] ${
-                      dead ? "text-steel" : s.status === "few" ? "text-red" : "text-blue"
+                      dead || short ? "text-steel" : s.status === "few" ? "text-red" : "text-blue"
                     }`}
                   >
                     <Lanes left={s.lanesLeft} />
-                    <span className="data whitespace-nowrap uppercase">
-                      {dead ? STATUS_TEXT[s.status] : s.status === "few" ? "1 left" : `${s.lanesLeft} left`}
+                    <span className={`data uppercase ${short ? "text-mute" : "whitespace-nowrap"}`}>
+                      {dead
+                        ? STATUS_TEXT[s.status]
+                        : short
+                          ? shortText
+                          : inSpan
+                            ? "next batch"
+                            : s.status === "few"
+                              ? "1 left"
+                              : `${s.lanesLeft} left`}
                     </span>
                   </span>
                 </button>
