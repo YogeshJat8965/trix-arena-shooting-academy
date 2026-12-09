@@ -16,6 +16,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/db-migrate.mjs",
+    "owner:local": "node scripts/owner-password.mjs --local",
     "icons": "node scripts/icons.mjs",
     "og": "node scripts/og.mjs"
   },

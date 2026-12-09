@@ -133,6 +133,18 @@ export async function updateBookingEvent(g: Google, eventId: string, b: { title:
   });
 }
 
+/** Remove a booking's event (cancelled on the owner page). Already gone counts as done. */
+export async function deleteBookingEvent(g: Google, eventId: string) {
+  const url = `${g.apiBase}/calendars/${encodeURIComponent(g.calendarId)}/events/${encodeURIComponent(eventId)}`;
+  const res = await fetch(url, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${await accessToken(g)}` },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok && res.status !== 404 && res.status !== 410)
+    throw new Error(`Google Calendar delete: ${res.status} ${await res.text()}`);
+}
+
 /** One event by id (to follow a booking the owner dragged outside the listed window). */
 export async function getEvent(g: Google, eventId: string): Promise<CalendarEvent | null> {
   try {

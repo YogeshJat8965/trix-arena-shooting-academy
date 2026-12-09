@@ -62,7 +62,7 @@ Bhaiya wali testing (asli paisa, unki inbox) **abhi nahi**. Uski alag chhoti fil
 | 2.1 | Typecheck, lint, production build | 0 errors |
 | 2.2 | Test setup ko asli Postgres ke liye taiyaar karna (abhi 4 test files sirf in-memory DB use karti hain) | Saari files `TEST_DATABASE_URL` le sakein |
 | 2.3 | **Saare tests live DB pe, ek baar** (DB khaali hai) | Sab pass |
-| 2.4 | **Race tests asli parallel connections pe:** 12 log, 4 lanes → exactly 4. Last lane ke 2 daavedaar → 1 | Kabhi overbooking nahi |
+| 2.4 | **Race tests asli parallel connections pe:** 12 log, 7 lanes → exactly 7. Last lane ke 2 daavedaar → 1 | Kabhi overbooking nahi |
 | 2.5 | Tests ke baad live DB phir se khaali, migrations table salamat | Saaf |
 | 2.6 | Timezone (IST): 11:59 PM / 12:00 AM, beete slots, 30-min cutoff, 14-din window, admin ka "today" | Sahi |
 | 2.7 | Paisa: full/₹500/₹1000 order amount, galat advance reject, webhook amount mismatch, late payment pe sirf diya hua refund, due, collect/undo | Sahi |

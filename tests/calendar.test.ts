@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalendarEvent } from "@/lib/booking/calendar-rules";
+import { BOOKING } from "@/lib/booking/config";
 import { BookingError } from "@/lib/booking/types";
 
 /**
@@ -26,6 +27,7 @@ vi.mock("@/server/email/send", () => ({
 
 import type { Email } from "@/server/email/send";
 import {
+  cancelBooking,
   clearCalendarCache,
   confirmBooking,
   createDeskBooking,
@@ -38,8 +40,9 @@ import { env } from "@/server/env";
 import { ownerForgot, ownerReset } from "@/server/owner-auth";
 import { db } from "@/server/db";
 import { migrateTestDb } from "./pg";
-import { bookings } from "@/server/db/schema";
+import { bookings, ownerAuth } from "@/server/db/schema";
 
+const L = BOOKING.lanes;
 const T0 = new Date("2026-12-01T06:30:00Z"); // Tue 1 Dec 2026, 12:00 IST
 const DATE = "2026-12-03";
 const CAL_ID = "trix-bookings@group.calendar.google.com";
@@ -48,6 +51,7 @@ const SA = "trix-site@trix-arena.iam.gserviceaccount.com";
 const google = {
   events: [] as CalendarEvent[],
   created: [] as Record<string, unknown>[],
+  deleted: [] as string[],
   lookedUp: [] as string[],
   jwtClaims: null as Record<string, unknown> | null,
   down: false,
@@ -106,6 +110,19 @@ beforeAll(async () => {
         google.events.push(ev);
         return rs.end(JSON.stringify(ev));
       }
+      if (url.pathname.startsWith(`${base}/`) && rq.method === "DELETE") {
+        // Google keeps a deleted event, marked cancelled (listed with showDeleted)
+        const id = decodeURIComponent(url.pathname.slice(base.length + 1));
+        const ev = google.events.find((e) => e.id === id);
+        if (!ev || ev.status === "cancelled") {
+          rs.statusCode = 410;
+          return rs.end("{}");
+        }
+        google.deleted.push(id);
+        Object.assign(ev, { status: "cancelled", updated: new Date().toISOString() });
+        rs.statusCode = 204;
+        return rs.end();
+      }
       if (url.pathname.startsWith(`${base}/`)) {
         const id = decodeURIComponent(url.pathname.slice(base.length + 1));
         google.lookedUp.push(id);
@@ -131,7 +148,7 @@ afterAll(() => server.close());
 beforeAll(migrateTestDb);
 beforeEach(async () => {
   await (await db()).delete(bookings);
-  Object.assign(google, { events: [], created: [], lookedUp: [], down: false });
+  Object.assign(google, { events: [], created: [], deleted: [], lookedUp: [], down: false });
   clearCalendarCache();
   sent.length = 0;
 });
@@ -172,6 +189,29 @@ const timed = (id: string, summary: string, date: string, from: string, to: stri
   end: { dateTime: `${date}T${to}:00+05:30` },
 });
 
+const OWNER_PW = "DeskOwner2026";
+const ownerSession = async () => {
+  const key = env().ownerKey;
+  await (await db()).delete(ownerAuth); // a fresh owner login per test (reset links are once a minute)
+  await ownerForgot(key, T0);
+  const token = decodeURIComponent(sent.at(-1)!.text!.match(/reset=([^\s]+)/)![1]);
+  const { session } = await ownerReset(key, token, OWNER_PW, T0);
+  sent.length = 0;
+  return session;
+};
+const desk = (start = "15:00") => ({
+  key: env().ownerKey,
+  packageId: "solo-shooter",
+  date: DATE,
+  start,
+  name: "Franchise Group",
+  email: "group@example.com",
+  note: "Franchise: Skyline",
+  price: 1500,
+  paid: 500,
+  paidVia: "cash",
+});
+
 describe("Google Calendar as the admin", () => {
   it("logs in as the service account with a signed JWT", async () => {
     await day();
@@ -189,14 +229,14 @@ describe("Google Calendar as the admin", () => {
       { id: "c1", summary: "Closed", status: "confirmed", start: { date: "2026-12-04" }, end: { date: "2026-12-05" } },
     ];
     const d = await day();
-    expect(lanes(d, "15:00")).toBe(3);
+    expect(lanes(d, "15:00")).toBe(L - 1);
     expect(d.slots.find((s) => s.start === "17:00")!.status).toBe("full");
     expect(d.slots.find((s) => s.start === "18:00")!.status).toBe("full");
     expect((await day("2026-12-04")).closed).toBe(true);
 
     expect(await outcome(holdBooking(req("17:00"), { now: T0 }))).toBe("slot_full");
     expect(await outcome(holdBooking(req("13:00", "2026-12-04"), { now: T0 }))).toBe("slot_full");
-    for (let i = 0; i < 3; i++) expect(await outcome(holdBooking(req("15:00"), { now: T0 }))).toBe("ok");
+    for (let i = 0; i < L - 1; i++) expect(await outcome(holdBooking(req("15:00"), { now: T0 }))).toBe("ok");
     expect(await outcome(holdBooking(req("15:00"), { now: T0 }))).toBe("slot_full");
   });
 
@@ -215,20 +255,20 @@ describe("Google Calendar as the admin", () => {
     });
     const row = async () => (await (await db()).select().from(bookings)).find((r) => r.id === b.id)!;
     expect((await row()).calendarEventId).toBe("ev1");
-    expect(lanes(await day(), "15:00")).toBe(3); // counted once, not twice
+    expect(lanes(await day(), "15:00")).toBe(L - 1); // counted once, not twice
 
     // owner drags the event to 6 PM
     Object.assign(google.events[0], timed("ev1", "", DATE, "18:00", "19:00"), { summary: google.created[0].summary });
     let d = await day();
     expect(await row()).toMatchObject({ date: DATE, start: "18:00", end: "19:00" });
-    expect(lanes(d, "15:00")).toBe(4);
-    expect(lanes(d, "18:00")).toBe(3);
+    expect(lanes(d, "15:00")).toBe(L);
+    expect(lanes(d, "18:00")).toBe(L - 1);
 
     // owner deletes it
     google.events[0].status = "cancelled";
     d = await day();
     expect((await row()).status).toBe("cancelled");
-    expect(lanes(d, "18:00")).toBe(4);
+    expect(lanes(d, "18:00")).toBe(L);
   });
 
   it("follows a booking dragged beyond the 14-day window", async () => {
@@ -246,7 +286,7 @@ describe("Google Calendar as the admin", () => {
 
   it("keeps taking bookings when Google is down", async () => {
     google.down = true;
-    expect(lanes(await day(), "15:00")).toBe(4);
+    expect(lanes(await day(), "15:00")).toBe(L);
     expect(await outcome(holdBooking(req("15:00"), { now: T0 }))).toBe("ok");
   });
 
@@ -314,28 +354,9 @@ describe("Google Calendar as the admin", () => {
     expect(toCustomer(b.customer.email)).toHaveLength(0);
   });
 
-  it("a desk entry goes into the calendar (DESK · …); deleting it cancels quietly", async () => {
-    const key = env().ownerKey;
-    await ownerForgot(key, T0);
-    const token = decodeURIComponent(sent.at(-1)!.text!.match(/reset=([^\s]+)/)![1]);
-    const { session } = await ownerReset(key, token, "DeskOwner2026", T0);
-    sent.length = 0;
-    const b = await createDeskBooking(
-      {
-        key,
-        packageId: "solo-shooter",
-        date: DATE,
-        start: "15:00",
-        name: "Franchise Group",
-        email: "group@example.com",
-        note: "Franchise: Skyline",
-        price: 1500,
-        paid: 500,
-        paidVia: "cash",
-      },
-      session,
-      T0,
-    );
+  it("a desk entry goes into the calendar (DESK · …) and emails the customer; deleting the event cancels it", async () => {
+    const session = await ownerSession();
+    const b = await createDeskBooking(desk(), session, T0);
     expect(google.created).toHaveLength(1);
     expect(google.created[0]).toMatchObject({
       summary: `DESK · Solo Shooter · Franchise Group · ${b.code} · DUE ₹1,000`,
@@ -343,13 +364,47 @@ describe("Google Calendar as the admin", () => {
       extendedProperties: { private: { trixBookingId: b.id } },
     });
     expect(String(google.created[0].description)).toContain("Paid ₹500 at the desk (cash)");
-    expect(lanes(await day(), "15:00")).toBe(3);
+    expect(lanes(await day(), "15:00")).toBe(L - 1);
+    expect(toCustomer("group@example.com").map((m) => m.subject)).toEqual([
+      expect.stringContaining(`Lane booked: Solo Shooter`),
+    ]);
 
     google.events[0].status = "cancelled";
-    expect(lanes(await day(), "15:00")).toBe(4);
+    expect(lanes(await day(), "15:00")).toBe(L);
     const [r] = await (await db()).select().from(bookings);
-    expect(r.status).toBe("cancelled");
-    expect(sent).toHaveLength(0); // desk entries never email the customer
+    expect(r).toMatchObject({ status: "cancelled", cancelledBy: null }); // from the calendar, not the owner page
+    expect(toCustomer("group@example.com").map((m) => m.subject)).toEqual([
+      expect.stringContaining("Lane booked"),
+      expect.stringContaining("Booking cancelled"),
+    ]);
+  });
+
+  it("cancelled on the owner page: the event leaves the calendar (later, if Google was down)", async () => {
+    const session = await ownerSession();
+    const b = await createDeskBooking(desk(), session, T0);
+    const c = await cancelBooking({ key: env().ownerKey, bookingId: b.id, password: OWNER_PW }, session, T0);
+    expect(c).toMatchObject({ status: "cancelled", cancelledBy: "Owner", canCancel: false });
+    expect(google.deleted).toEqual(["ev1"]);
+    expect(lanes(await day(), "15:00")).toBe(L);
+    const row = async (id: string) => (await (await db()).select().from(bookings)).find((x) => x.id === id)!;
+    expect((await row(b.id)).calendarEventId).toBeNull();
+    await day(); // reading the calendar afterwards sees the deleted event: nothing changes, no second email
+    expect(toCustomer("group@example.com").filter((m) => m.subject.includes("cancelled"))).toHaveLength(1);
+
+    // Google down at the moment of cancelling: the booking is cancelled anyway, the event goes later
+    const b2 = await createDeskBooking(desk("16:00"), session, T0);
+    google.down = true;
+    await cancelBooking({ key: env().ownerKey, bookingId: b2.id, password: OWNER_PW }, session, T0);
+    expect((await row(b2.id)).calendarEventId).toBe("ev2");
+    google.down = false;
+    vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] }); // the sweep runs at most once a minute
+    try {
+      await getAvailability(T0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(google.deleted).toEqual(["ev1", "ev2"]);
+    expect((await row(b2.id)).calendarEventId).toBeNull();
   });
 
   it("the scheduled sync covers the whole year: a booking months ahead deleted in the calendar is cancelled", async () => {

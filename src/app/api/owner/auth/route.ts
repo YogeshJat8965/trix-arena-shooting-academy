@@ -3,20 +3,32 @@ import { BookingError } from "@/lib/booking/types";
 import { readCookie, readJson, respond } from "@/server/http";
 import {
   SESSION_COOKIE,
+  acceptInvite,
+  inviteInfo,
+  login,
   ownerChange,
   ownerForgot,
-  ownerLogin,
   ownerReset,
   ownerStatus,
   sessionCookie as cookie,
 } from "@/server/owner-auth";
 
-type Body = { key?: unknown; action?: unknown; password?: unknown; current?: unknown; token?: unknown };
+type Body = {
+  key?: unknown;
+  action?: unknown;
+  who?: unknown;
+  password?: unknown;
+  current?: unknown;
+  token?: unknown;
+};
 
 /**
  * POST /api/owner/auth { key, action, … }
- *   status · login { password } · logout · forgot · reset { token, password } · change { current, password }
- * login / reset / change set the session cookie; logout clears it.
+ *   status · login { who: "owner" | staff id, password } · logout
+ *   forgot · reset { token, password }            (owner, by email)
+ *   invite { token } · accept { token, password }  (receptionist, invite link)
+ *   change { current, password }                  (anyone logged in, their own)
+ * login / reset / accept / change set the session cookie; logout clears it.
  */
 export async function POST(req: Request) {
   await connection();
@@ -32,9 +44,16 @@ export async function POST(req: Request) {
         return status;
       }
       case "login": {
-        const r = await ownerLogin(key, b.password);
+        const r = await login(key, b.who ?? "owner", b.password);
         setCookie = cookie(r.session);
-        return { ok: true };
+        return { ok: true, name: r.name };
+      }
+      case "invite":
+        return inviteInfo(key, b.token);
+      case "accept": {
+        const r = await acceptInvite(key, b.token, b.password);
+        setCookie = cookie(r.session);
+        return { ok: true, name: r.name };
       }
       case "logout":
         setCookie = cookie("");

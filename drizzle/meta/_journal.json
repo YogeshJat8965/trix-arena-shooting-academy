@@ -50,6 +50,20 @@
       "when": 1796226886020,
       "tag": "0006_booking_lanes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796735189195,
+      "tag": "0007_staff",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796804292480,
+      "tag": "0008_booking_cancel",
+      "breakpoints": true
     }
   ]
 }

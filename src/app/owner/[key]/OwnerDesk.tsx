@@ -7,7 +7,12 @@ import { formatINR } from "@/content/packages";
 import { formatPhone } from "@/lib/booking/schema";
 import { dateLabel, istNow, timeLabel } from "@/lib/booking/slots";
 import type { OwnerBooking } from "@/server/booking/service";
+import { ActivityPanel, MyDay } from "./ActivityPanel";
+import { CancelDialog } from "./CancelDialog";
+import { useConfirm } from "./Modal";
 import { DeskEntry } from "./DeskEntry";
+import type { Me } from "./OwnerGate";
+import { StaffPanel } from "./StaffPanel";
 import { OwnerApiError, ownerPost as post } from "./ownerApi";
 
 type Method = NonNullable<OwnerBooking["balanceMethod"]>;
@@ -42,15 +47,20 @@ const paymentModes = (b: OwnerBooking) =>
  * only when logged in (OwnerGate); a lapsed session sends it back to the login.
  */
 export function OwnerDesk({
+  me,
   onLoggedOut,
   onChangePassword,
   onLogout,
 }: {
+  me: Me;
   onLoggedOut: () => void;
   onChangePassword: () => void;
   onLogout: () => void;
 }) {
   const { key } = useParams<{ key: string }>();
+  const isOwner = me.kind === "owner";
+  const [view, setView] = useState<"bookings" | "activity" | "staff">("bookings");
+  const [tick, setTick] = useState(0); // bumps after money changes hands (refreshes "your day")
   const [list, setList] = useState<OwnerBooking[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -61,6 +71,9 @@ export function OwnerDesk({
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<OwnerBooking | null>(null);
+  const [cancelling, setCancelling] = useState<OwnerBooking | null>(null);
+  const [cancelled, setCancelled] = useState<OwnerBooking | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const today = istNow(new Date()).date;
 
   const load = useCallback(async () => {
@@ -89,10 +102,38 @@ export function OwnerDesk({
   }, [load]);
 
   const collect = async (b: OwnerBooking, method: Method | null) => {
-    const ask = method
-      ? `${b.code} · ${b.name}\n\nMark ${formatINR(b.due)} as paid by ${methodLabel(method)}?`
-      : `${b.code} · ${b.name}\n\nUndo? ${formatINR(b.total - b.paid)} will show as due again.`;
-    if (!window.confirm(ask)) return;
+    const details = (
+      <>
+        <p className="data text-bone">{b.code}</p>
+        <p className="mt-1 font-medium text-bone">{b.name}</p>
+        <p className="text-mute">
+          {dateLabel(b.date).short}, {timeLabel(b.start)}–{timeLabel(b.end)}
+          {b.lanes > 1 ? ` · ${b.lanes} lanes` : ""} · {b.packageName}
+        </p>
+      </>
+    );
+    const ok = method
+      ? await confirm({
+          eyebrow: "Payment at the counter",
+          title: `${formatINR(b.due)} paid by ${methodLabel(method).toLowerCase()}?`,
+          details,
+          body:
+            method === "cash"
+              ? "Take the cash first. The due goes to ₹0 and the calendar's DUE tag goes away."
+              : "Check the money has come in (UPI / QR / card) first. The due goes to ₹0 and the calendar's DUE tag goes away.",
+          confirmLabel: `Yes, paid by ${methodLabel(method).toLowerCase()}`,
+          cancelLabel: "Not yet",
+        })
+      : await confirm({
+          eyebrow: "Undo payment",
+          title: "Undo this payment?",
+          details,
+          body: `${formatINR(b.total - b.paid)} will show as due again, and the calendar gets its DUE tag back.`,
+          confirmLabel: "Undo payment",
+          cancelLabel: "Keep it",
+          danger: true,
+        });
+    if (!ok) return;
     setBusy(b.id);
     setFailed((f) => {
       const rest = { ...f };
@@ -102,6 +143,7 @@ export function OwnerDesk({
     try {
       const updated = await post<OwnerBooking>("/api/owner/collect", { key, bookingId: b.id, method });
       setList((l) => l?.map((x) => (x.id === updated.id ? updated : x)) ?? l);
+      setTick((t) => t + 1);
     } catch (e) {
       if (e instanceof OwnerApiError && e.code === "unauthorized") return onLoggedOut();
       setFailed((f) => ({ ...f, [b.id]: e instanceof Error ? e.message : "Failed." }));
@@ -138,15 +180,22 @@ export function OwnerDesk({
     <div className="mx-auto flex max-w-[1500px] flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <span className="eyebrow text-red">Trix Arena · owner</span>
-          <h1 className="font-display mt-1 text-4xl leading-none font-extrabold uppercase sm:text-5xl">Bookings</h1>
+          <span className="eyebrow text-red">Trix Arena · {isOwner ? "owner" : "reception"}</span>
+          <h1 className="font-display mt-1 text-4xl leading-none font-extrabold uppercase sm:text-5xl">
+            {view === "activity" ? "Activity" : view === "staff" ? "Staff" : "Bookings"}
+          </h1>
+          <p className="mt-2 text-sm text-mute">
+            Logged in as <span className="text-bone">{me.name}</span>
+            {isOwner ? "" : " (reception)"}
+          </p>
         </div>
-        <div className="flex flex-wrap items-start gap-2">
+        <div className={`flex flex-wrap items-start gap-2 ${view === "bookings" ? "" : "hidden"}`}>
           <button
             type="button"
             onClick={() => {
               setAdding((a) => !a);
               setAdded(null);
+              setCancelled(null);
             }}
             className="eyebrow bg-bone px-4 py-2.5 text-ink"
           >
@@ -176,97 +225,159 @@ export function OwnerDesk({
         </div>
       </header>
 
-      {adding && (
-        <DeskEntry
-          ownerKey={key}
-          onLoggedOut={onLoggedOut}
-          onCancel={() => setAdding(false)}
-          onDone={(b) => {
-            setAdding(false);
-            setAdded(b);
-            setTab(b.date === today ? "today" : "upcoming");
-            setQ("");
-            void load();
-          }}
-        />
-      )}
-      {added && (
-        <p role="status" className="border border-[#25d366]/50 bg-[#25d366]/10 p-3 text-sm text-bone">
-          Added <span className="data">{added.code}</span>: {added.name}, {dateLabel(added.date).short},{" "}
-          {timeLabel(added.start)}–{timeLabel(added.end)}
-          {added.lanes > 1 ? `, ${added.lanes} lanes` : ""}. It&apos;s in the calendar and takes{" "}
-          {added.lanes > 1 ? "those lanes" : "the lane"} on the website.
-        </p>
+      {isOwner && (
+        <nav aria-label="Owner sections" className="grid grid-cols-3 border border-steel sm:w-[420px]">
+          {(["bookings", "activity", "staff"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-current={view === v ? "page" : undefined}
+              onClick={() => {
+                setView(v);
+                if (v === "bookings") void load(); // fresh numbers after looking at activity / staff
+              }}
+              className={`eyebrow py-3 ${view === v ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
+            >
+              {v === "bookings" ? "Bookings" : v === "activity" ? "Activity" : "Staff"}
+            </button>
+          ))}
+        </nav>
       )}
 
-      {error && <p className="border border-red/40 bg-red/10 p-3 text-sm text-bone">{error}</p>}
+      {view === "activity" && <ActivityPanel ownerKey={key} onLoggedOut={onLoggedOut} />}
+      {view === "staff" && <StaffPanel ownerKey={key} onLoggedOut={onLoggedOut} />}
 
-      {list && (
-        <div className="grid grid-cols-2 gap-2 sm:max-w-xl">
-          <div className="border border-steel bg-ink-2 p-4">
-            <p className="eyebrow text-mute">Bookings today</p>
-            <p className="data mt-1 text-2xl text-bone">{todays.length}</p>
-          </div>
-          <div className={`border p-4 ${dueToday ? "border-red/60 bg-red/10" : "border-steel bg-ink-2"}`}>
-            <p className="eyebrow text-mute">Due at counter today</p>
-            <p className={`data mt-1 text-2xl ${dueToday ? "text-red" : "text-bone"}`}>{formatINR(dueToday)}</p>
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="flex flex-1 flex-col gap-2">
-          <span className="eyebrow text-mute">Find by booking code, phone, name or note</span>
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="TRX-4K7P · 98765… · Rahul · franchise"
-            className="border border-steel bg-ink-2 px-3.5 py-3 text-bone placeholder:text-mute/60 focus:border-blue focus:outline-none"
+      <div className={`flex flex-col gap-6 ${view === "bookings" ? "" : "hidden"}`}>
+        {adding && (
+          <DeskEntry
+            ownerKey={key}
+            lockPrice={!isOwner}
+            onLoggedOut={onLoggedOut}
+            onCancel={() => setAdding(false)}
+            onDone={(b) => {
+              setAdding(false);
+              setAdded(b);
+              setCancelled(null);
+              setTab(b.date === today ? "today" : "upcoming");
+              setQ("");
+              setTick((t) => t + 1);
+              void load();
+            }}
           />
-        </label>
-        {!search && (
-          <div role="tablist" aria-label="Which bookings" className="grid grid-cols-3 border border-steel sm:w-[420px]">
-            {(["today", "upcoming", "past"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                onClick={() => setTab(t)}
-                className={`eyebrow py-3 ${tab === t ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
-              >
-                {t === "today" ? "Today" : t === "upcoming" ? "Upcoming" : "Past"}{" "}
-                <span className="data">({counts[t]})</span>
-              </button>
-            ))}
+        )}
+        {added && (
+          <p role="status" className="border border-[#25d366]/50 bg-[#25d366]/10 p-3 text-sm text-bone">
+            Added <span className="data">{added.code}</span>: {added.name}, {dateLabel(added.date).short},{" "}
+            {timeLabel(added.start)}–{timeLabel(added.end)}
+            {added.lanes > 1 ? `, ${added.lanes} lanes` : ""}. It&apos;s in the calendar, takes{" "}
+            {added.lanes > 1 ? "those lanes" : "the lane"} on the website, and the confirmation is on its way to{" "}
+            {added.email}.
+          </p>
+        )}
+        {cancelled && (
+          <p role="status" className="border border-red/50 bg-red/10 p-3 text-sm text-bone">
+            Cancelled <span className="data">{cancelled.code}</span>: {cancelled.name},{" "}
+            {dateLabel(cancelled.date).short}, {timeLabel(cancelled.start)}–{timeLabel(cancelled.end)}.{" "}
+            {cancelled.lanes > 1 ? "The lanes are" : "The lane is"} free again on the website.
+          </p>
+        )}
+
+        {error && <p className="border border-red/40 bg-red/10 p-3 text-sm text-bone">{error}</p>}
+
+        {list && (
+          <div className={`grid grid-cols-2 gap-2 ${isOwner ? "sm:max-w-xl" : "sm:max-w-3xl sm:grid-cols-3"}`}>
+            <div className="border border-steel bg-ink-2 p-4">
+              <p className="eyebrow text-mute">Bookings today</p>
+              <p className="data mt-1 text-2xl text-bone">{todays.length}</p>
+            </div>
+            <div className={`border p-4 ${dueToday ? "border-red/60 bg-red/10" : "border-steel bg-ink-2"}`}>
+              <p className="eyebrow text-mute">Due at counter today</p>
+              <p className={`data mt-1 text-2xl ${dueToday ? "text-red" : "text-bone"}`}>{formatINR(dueToday)}</p>
+            </div>
+            {!isOwner && <MyDay ownerKey={key} tick={tick} onLoggedOut={onLoggedOut} />}
           </div>
+        )}
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="flex flex-1 flex-col gap-2">
+            <span className="eyebrow text-mute">Find by booking code, phone, name or note</span>
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="TRX-4K7P · 98765… · Rahul · franchise"
+              className="border border-steel bg-ink-2 px-3.5 py-3 text-bone placeholder:text-mute/60 focus:border-blue focus:outline-none"
+            />
+          </label>
+          {!search && (
+            <div
+              role="tablist"
+              aria-label="Which bookings"
+              className="grid grid-cols-3 border border-steel sm:w-[420px]"
+            >
+              {(["today", "upcoming", "past"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className={`eyebrow py-3 ${tab === t ? "bg-bone text-ink" : "text-mute hover:text-bone"}`}
+                >
+                  {t === "today" ? "Today" : t === "upcoming" ? "Upcoming" : "Past"}{" "}
+                  <span className="data">({counts[t]})</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {!list ? (
+          <p className="text-mute">Loading…</p>
+        ) : !shown.length ? (
+          <p className="border border-steel/50 p-4 text-sm text-mute">
+            {search
+              ? "No booking matches that."
+              : tab === "today"
+                ? "No bookings today."
+                : tab === "upcoming"
+                  ? "No upcoming bookings."
+                  : `No bookings in the last ${isOwner ? 60 : 7} days.`}
+          </p>
+        ) : (
+          <BookingsTable
+            rows={shown}
+            busy={busy}
+            failed={failed}
+            onCollect={(b, m) => void collect(b, m)}
+            onCancel={setCancelling}
+            totals={
+              isOwner
+                ? {
+                    count: live.length,
+                    total: sum((b) => b.total),
+                    paid: sum((b) => b.paid),
+                    counter: sum((b) => (b.balanceCollectedAt ? b.total - b.paid : 0)),
+                    due: sum((b) => b.due),
+                  }
+                : undefined
+            }
+          />
         )}
       </div>
 
-      {!list ? (
-        <p className="text-mute">Loading…</p>
-      ) : !shown.length ? (
-        <p className="border border-steel/50 p-4 text-sm text-mute">
-          {search
-            ? "No booking matches that."
-            : tab === "today"
-              ? "No bookings today."
-              : tab === "upcoming"
-                ? "No upcoming bookings."
-                : "No bookings in the last 60 days."}
-        </p>
-      ) : (
-        <BookingsTable
-          rows={shown}
-          busy={busy}
-          failed={failed}
-          onCollect={(b, m) => void collect(b, m)}
-          totals={{
-            count: live.length,
-            total: sum((b) => b.total),
-            paid: sum((b) => b.paid),
-            counter: sum((b) => (b.balanceCollectedAt ? b.total - b.paid : 0)),
-            due: sum((b) => b.due),
+      {confirmDialog}
+      {cancelling && (
+        <CancelDialog
+          booking={cancelling}
+          ownerKey={key}
+          onLoggedOut={onLoggedOut}
+          onClose={() => setCancelling(null)}
+          onCancelled={(b) => {
+            setCancelling(null);
+            setCancelled(b);
+            setAdded(null);
+            setList((l) => l?.map((x) => (x.id === b.id ? b : x)) ?? l);
+            void load();
           }}
         />
       )}
@@ -311,13 +422,17 @@ function BookingsTable({
   busy,
   failed,
   onCollect,
+  onCancel,
   totals,
 }: {
   rows: OwnerBooking[];
   busy: string | null;
   failed: Record<string, string>;
   onCollect: (b: OwnerBooking, method: Method | null) => void;
-  totals: { count: number; total: number; paid: number; counter: number; due: number };
+  /** Owner only (rows with canCancel): opens the warning + password dialog. */
+  onCancel: (b: OwnerBooking) => void;
+  /** Owner only: the sums row. */
+  totals?: { count: number; total: number; paid: number; counter: number; due: number };
 }) {
   return (
     <div className="overflow-x-auto border border-steel">
@@ -400,6 +515,7 @@ function BookingsTable({
                   <span className={b.source === "desk" ? "text-blue" : "text-bone"}>
                     {b.source === "desk" ? "Desk" : "Website"}
                   </span>
+                  {b.createdBy && <span className="block text-xs text-mute">by {b.createdBy}</span>}
                   {b.note && <span className="block text-xs break-words text-mute">{b.note}</span>}
                 </td>
                 <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(b.total)}</td>
@@ -420,7 +536,10 @@ function BookingsTable({
                   {counterPaid > 0 ? (
                     <>
                       {formatINR(counterPaid)}
-                      <span className="block text-xs text-mute">{methodLabel(b.balanceMethod)}</span>
+                      <span className="block text-xs text-mute">
+                        {methodLabel(b.balanceMethod)}
+                        {b.balanceCollectedBy ? ` · ${b.balanceCollectedBy}` : ""}
+                      </span>
                       <span className="block text-xs text-mute">{clock(b.balanceCollectedAt!)}</span>
                     </>
                   ) : (
@@ -432,7 +551,23 @@ function BookingsTable({
                 </td>
                 <td className={`${td} ${nw} ${statusTone}`}>
                   {statusLabel}
+                  {b.status === "cancelled" && (
+                    <span className="block text-xs text-mute">
+                      {b.cancelledBy
+                        ? `by ${b.cancelledBy}${b.cancelledAt ? ` · ${clock(b.cancelledAt)}` : ""}`
+                        : "from the calendar"}
+                    </span>
+                  )}
                   {b.refundId && <span className="block text-xs text-mute">{b.refundId}</span>}
+                  {b.canCancel && (
+                    <button
+                      type="button"
+                      onClick={() => onCancel(b)}
+                      className="mt-1 block text-xs text-red underline underline-offset-4 hover:text-bone"
+                    >
+                      Cancel booking
+                    </button>
+                  )}
                 </td>
                 <td className={`${td} ${nw}`}>
                   {live && b.due > 0 ? (
@@ -454,7 +589,7 @@ function BookingsTable({
                       {paymentModes(b) || "—"}
                     </span>
                   )}
-                  {live && b.balanceCollectedAt && b.total > b.paid && (
+                  {b.canUndo && (
                     <button
                       type="button"
                       disabled={busy === b.id}
@@ -470,22 +605,24 @@ function BookingsTable({
             );
           })}
         </tbody>
-        <tfoot>
-          <tr className="bg-ink-3 font-semibold">
-            <td className={`${td} ${stick1} bg-ink-3`} />
-            <td className={`${td} ${stick2} bg-ink-3 text-bone`}>Total ({totals.count})</td>
-            <td className={td} colSpan={6} />
-            <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.total)}</td>
-            <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.paid)}</td>
-            <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.counter)}</td>
-            <td className={`${td} ${nw} data text-right ${totals.due ? "text-red" : "text-mute"}`}>
-              {totals.due ? formatINR(totals.due) : "—"}
-            </td>
-            <td className={td} colSpan={2}>
-              <span className="text-xs font-normal text-mute">Cancelled / refunded rows not counted</span>
-            </td>
-          </tr>
-        </tfoot>
+        {totals && (
+          <tfoot>
+            <tr className="bg-ink-3 font-semibold">
+              <td className={`${td} ${stick1} bg-ink-3`} />
+              <td className={`${td} ${stick2} bg-ink-3 text-bone`}>Total ({totals.count})</td>
+              <td className={td} colSpan={6} />
+              <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.total)}</td>
+              <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.paid)}</td>
+              <td className={`${td} ${nw} data text-right text-bone`}>{formatINR(totals.counter)}</td>
+              <td className={`${td} ${nw} data text-right ${totals.due ? "text-red" : "text-mute"}`}>
+                {totals.due ? formatINR(totals.due) : "—"}
+              </td>
+              <td className={td} colSpan={2}>
+                <span className="text-xs font-normal text-mute">Cancelled / refunded rows not counted</span>
+              </td>
+            </tr>
+          </tfoot>
+        )}
       </table>
     </div>
   );

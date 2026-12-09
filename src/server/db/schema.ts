@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 const tz = { withTimezone: true } as const;
 
@@ -7,7 +7,7 @@ const tz = { withTimezone: true } as const;
  * "confirmed" once paid. Holds expire lazily: an old "held" row simply stops counting
  * (see ACTIVE in service.ts), so nothing has to sweep them.
  *
- *   held ──paid──▶ confirmed ──owner deletes event──▶ cancelled
+ *   held ──paid──▶ confirmed ──owner deletes the event, or cancels on the owner page──▶ cancelled
  *     │
  *     ├─back / closed──▶ released
  *     └─paid after the hold, lane gone──▶ conflict (auto-refund)
@@ -18,7 +18,8 @@ const tz = { withTimezone: true } as const;
  * how it was paid).
  *
  * provider "admin" = added by hand on the owner page (walk-in, phone, franchise): starts
- * confirmed, takes a lane like any booking, gets a calendar event, no emails.
+ * confirmed, takes its lanes like any booking, gets a calendar event, and emails the
+ * customer and the owner like a website booking.
  */
 export const bookings = pgTable(
   "bookings",
@@ -30,6 +31,8 @@ export const bookings = pgTable(
     }).notNull(),
 
     packageId: text("package_id").notNull(),
+    /** packageId "custom" (owner page): the name the owner typed instead of a package. */
+    packageName: text("package_name"),
     people: integer("people").notNull(),
     /** Lanes this booking takes for its whole start–end (website: 1; the desk can book several). */
     lanes: integer("lanes").notNull().default(1),
@@ -39,6 +42,9 @@ export const bookings = pgTable(
     total: integer("total").notNull(),
     /** The owner took the balance at the counter: when, and how. */
     balanceCollectedAt: timestamp("balance_collected_at", tz),
+    /** Who recorded the balance ("owner" or a staff id), and who added a desk entry. */
+    balanceCollectedBy: text("balance_collected_by"),
+    createdBy: text("created_by"),
     /** cash, or online at the counter (UPI / QR / card). */
     balanceMethod: text("balance_method", { enum: ["cash", "online"] }),
 
@@ -59,6 +65,9 @@ export const bookings = pgTable(
     paidVia: text("paid_via", { enum: ["cash", "online"] }),
     /** Desk entries: the owner's note ("Franchise: …", "Walk-in"). */
     note: text("note"),
+    /** Cancelled on the owner page (null when cancelled by deleting the calendar event). */
+    cancelledAt: timestamp("cancelled_at", tz),
+    cancelledBy: text("cancelled_by"),
     orderId: text("order_id").unique(),
     paymentId: text("payment_id"),
     refundId: text("refund_id"),
@@ -101,3 +110,45 @@ export const ownerAuth = pgTable("owner_auth", {
 });
 
 export type OwnerAuthRow = typeof ownerAuth.$inferSelect;
+
+/**
+ * Receptionists. The owner adds one by name and sends them an invite link; they set
+ * their own password. `version` goes up when the owner sends a new invite or removes
+ * them, which ends their sessions and kills older invite links. Removed staff stay
+ * (inactive) so their name still shows against what they did.
+ */
+export const staff = pgTable("staff", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash"),
+  version: integer("version").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", tz).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", tz),
+});
+
+export type StaffRow = typeof staff.$inferSelect;
+
+/**
+ * What everyone did on the owner page: money taken (and undone), desk entries, logins,
+ * staff changes. `actor` is "owner" or a staff id; amounts in paise.
+ */
+export const activity = pgTable(
+  "activity",
+  {
+    id: text("id").primaryKey(),
+    at: timestamp("at", tz).notNull().defaultNow(),
+    actor: text("actor").notNull(),
+    action: text("action", {
+      enum: ["collect", "undo", "desk_booking", "cancel", "login", "staff_added", "staff_invite", "staff_removed"],
+    }).notNull(),
+    bookingId: text("booking_id"),
+    bookingCode: text("booking_code"),
+    amount: integer("amount"),
+    method: text("method"),
+    detail: text("detail"),
+  },
+  (t) => [index("activity_at_idx").on(t.at), index("activity_actor_idx").on(t.actor, t.at)],
+);
+
+export type ActivityRow = typeof activity.$inferSelect;

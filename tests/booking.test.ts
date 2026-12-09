@@ -2,7 +2,10 @@ import { createHmac } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { BOOKING } from "@/lib/booking/config";
 import { BookingError, type HoldResponse } from "@/lib/booking/types";
+
+const L = BOOKING.lanes;
 import type { Email } from "@/server/email/send";
 
 /**
@@ -116,21 +119,21 @@ describe("booking engine", () => {
 
   it("availability counts live holds; expired holds free up by themselves", async () => {
     await holdBooking(req(), { now: T0 });
-    expect(await slot("15:00")).toMatchObject({ lanesLeft: 3, status: "open" });
-    expect(await slot("15:00", at(12))).toMatchObject({ lanesLeft: 3 }); // inside the payment grace
-    expect(await slot("15:00", at(14))).toMatchObject({ lanesLeft: 4 });
+    expect(await slot("15:00")).toMatchObject({ lanesLeft: L - 1, status: "open" });
+    expect(await slot("15:00", at(12))).toMatchObject({ lanesLeft: L - 1 }); // inside the payment grace
+    expect(await slot("15:00", at(14))).toMatchObject({ lanesLeft: L });
   });
 
   it("never sells more lanes than exist (12 people, one slot)", async () => {
     const results = await Promise.all(Array.from({ length: 12 }, () => outcome(holdBooking(req(), { now: T0 }))));
-    expect(results.filter((r) => r === "ok")).toHaveLength(4);
-    expect(results.filter((r) => r === "slot_full")).toHaveLength(8);
+    expect(results.filter((r) => r === "ok")).toHaveLength(L);
+    expect(results.filter((r) => r === "slot_full")).toHaveLength(12 - L);
     expect(await slot("15:00")).toMatchObject({ lanesLeft: 0, status: "full" });
   });
 
   it("two people racing for the last lane: exactly one gets it (every slot of a day)", async () => {
     const starts = ["13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
-    for (const start of starts) for (let i = 0; i < 3; i++) await holdBooking(req({ start }), { now: T0 });
+    for (const start of starts) for (let i = 0; i < L - 1; i++) await holdBooking(req({ start }), { now: T0 });
     const races = await Promise.all(
       starts.map((start) =>
         Promise.all([
@@ -144,7 +147,7 @@ describe("booking engine", () => {
 
   it("stepping back releases the lane straight away", async () => {
     const holds = [];
-    for (let i = 0; i < 4; i++) holds.push(await holdBooking(req(), { now: T0 }));
+    for (let i = 0; i < L; i++) holds.push(await holdBooking(req(), { now: T0 }));
     expect(await outcome(holdBooking(req(), { now: T0 }))).toBe("slot_full");
     await releaseBooking({ bookingId: holds[0].bookingId });
     expect(await outcome(holdBooking(req(), { now: T0 }))).toBe("ok");
@@ -157,7 +160,7 @@ describe("booking engine", () => {
 
   it("a late payment for a lane that's gone is refunded, and both sides are told", async () => {
     const h = await holdBooking(req(), { now: T0 });
-    for (let i = 0; i < 4; i++) await holdBooking(req(), { now: at(15) }); // h's hold is dead by now
+    for (let i = 0; i < L; i++) await holdBooking(req(), { now: at(15) }); // h's hold is dead by now
     expect(await outcome(confirmBooking(mockPay(h), at(16)))).toBe("refunded");
     expect(sent.map((m) => m.subject)).toEqual([
       expect.stringContaining("Your payment is being refunded"),
@@ -209,7 +212,7 @@ describe("booking engine", () => {
     // the calendar view asks a month at a time
     const march = await getAvailability(T0, undefined, { from: "2027-03-01", days: 31 });
     expect([march.length, march[0].date, march.at(-1)!.date]).toEqual([31, "2027-03-01", "2027-03-31"]);
-    expect(march.find((d) => d.date === "2027-03-15")!.slots.find((s) => s.start === "15:00")!.lanesLeft).toBe(3);
+    expect(march.find((d) => d.date === "2027-03-15")!.slots.find((s) => s.start === "15:00")!.lanesLeft).toBe(L - 1);
     // the last month is cut at the last bookable day
     const nov = await getAvailability(T0, undefined, { from: "2027-11-01", days: 30 });
     expect(nov.at(-1)!.date).toBe("2027-11-30");
@@ -334,7 +337,7 @@ describe("with Razorpay (fake gateway)", () => {
     expect(sent[0].text).toContain("To pay at the counter: ₹2,200");
 
     const late = await holdBooking({ ...req(), advance: 500 }, { now: T0 });
-    for (let i = 0; i < 3; i++) await holdBooking(req(), { now: at(15) });
+    for (let i = 0; i < L - 1; i++) await holdBooking(req(), { now: at(15) });
     expect(await razorpayWebhook(...webhook(late.payment.orderId, "pay_late_adv", 50_000), at(16))).toMatchObject({
       status: "conflict",
     });
@@ -358,7 +361,7 @@ describe("with Razorpay (fake gateway)", () => {
     await new Promise((r) => setTimeout(r, 200)); // let effects settle
     expect(sent.filter((m) => m.subject.includes("Lane booked"))).toHaveLength(1);
     expect(sent.filter((m) => m.subject.includes("New booking"))).toHaveLength(1);
-    expect(await slot("15:00", at(2))).toMatchObject({ lanesLeft: 3 });
+    expect(await slot("15:00", at(2))).toMatchObject({ lanesLeft: L - 1 });
   });
 
   it("the webhook alone confirms a booking when the visitor closed the tab", async () => {
@@ -377,12 +380,12 @@ describe("with Razorpay (fake gateway)", () => {
     expect(await razorpayWebhook(...webhook(h.payment.orderId, "pay_3", 100), at(1))).toEqual({
       ignored: "amount mismatch",
     });
-    expect(await slot("15:00")).toMatchObject({ lanesLeft: 3 }); // still just a hold
+    expect(await slot("15:00")).toMatchObject({ lanesLeft: L - 1 }); // still just a hold
   });
 
   it("a late payment for a lane that's gone is refunded through the gateway", async () => {
     const h = await holdBooking(req(), { now: T0 });
-    for (let i = 0; i < 4; i++) await holdBooking(req(), { now: at(15) });
+    for (let i = 0; i < L; i++) await holdBooking(req(), { now: at(15) });
     expect(await razorpayWebhook(...webhook(h.payment.orderId, "pay_late", 320_000), at(16))).toMatchObject({
       status: "conflict",
     });

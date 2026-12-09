@@ -1,11 +1,13 @@
 import "server-only";
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { PACKAGES, activePackages } from "@/content/packages";
 import { EMPTY_CALENDAR, dayAvailability, isDayClosed, lanesTaken, type CalendarState } from "@/lib/booking/capacity";
 import { parseCalendar, type BookingEventPosition } from "@/lib/booking/calendar-rules";
 import { BOOKING, BOOKINGS_ENABLED, advanceChoices } from "@/lib/booking/config";
 import {
+  CUSTOM_PACKAGE,
+  cancelRequestSchema,
   collectRequestSchema,
   confirmRequestSchema,
   deskBookingSchema,
@@ -33,7 +35,8 @@ import { bookings, type BookingRow } from "../db/schema";
 import { sendEmail, type Email } from "../email/send";
 import { bookingView, cancelledEmail, rescheduledEmail, type BookingView } from "../email/templates";
 import { env } from "../env";
-import { assertOwnerSession } from "../owner-auth";
+import { activityReport, logActivity, sinceDays } from "../activity";
+import { actorNames, requireActor, requireOwnerPassword, type Actor } from "../owner-auth";
 import { createOrder, verifyPaymentSignature, verifyWebhookSignature, type WebhookEvent } from "../razorpay";
 import { bookingEventText, runEffects, runPendingEffects } from "./effects";
 import { duePaise } from "./money";
@@ -207,7 +210,7 @@ function isUpcoming(date: string, start: string, now: Date) {
 }
 
 async function notifyCustomer(template: (v: BookingView) => Email, row: BookingRow) {
-  if (row.provider === "admin" || !row.email) return; // desk entries never email the customer
+  if (!row.email) return; // an old desk entry, from before the email was required
   const cfg = env();
   const testMode = row.provider === "mock" || !!cfg.razorpay?.keyId.startsWith("rzp_test_");
   await sendEmail(template(bookingView(row, cfg.siteUrl, testMode))).catch((err) =>
@@ -512,7 +515,7 @@ export async function razorpayWebhook(rawBody: string, signature: string | null,
 export type OwnerBooking = {
   id: string;
   code: string;
-  /** cancelled: from the calendar · conflict: paid too late, refunded */
+  /** cancelled: on the owner page or from the calendar · conflict: paid too late, refunded */
   status: "confirmed" | "cancelled" | "conflict";
   packageName: string;
   people: number;
@@ -536,22 +539,44 @@ export type OwnerBooking = {
   total: number;
   paid: number;
   due: number;
-  /** The balance the owner recorded at the counter: when and how. */
+  /** The balance recorded at the counter: when, how and by whom. */
   balanceCollectedAt: string | null;
   balanceMethod: "cash" | "online" | null;
+  balanceCollectedBy: string | null;
+  /** Desk entries: who added it. */
+  createdBy: string | null;
+  /** May the person viewing undo the counter payment? (owner: always; receptionist: their own, 15 min) */
+  canUndo: boolean;
+  /** May the person viewing cancel it? (the owner only, while it's confirmed) */
+  canCancel: boolean;
+  /** Cancelled on the owner page: when and by whom (null: not cancelled, or deleted from the calendar). */
+  cancelledAt: string | null;
+  cancelledBy: string | null;
   paymentId: string | null;
   refundId: string | null;
   createdAt: string;
 };
 
-function toOwner(r: BookingRow): OwnerBooking {
+/** A receptionist can undo their own counter entry for this long; the owner, any time. */
+export const STAFF_UNDO_MS = 15 * 60_000;
+/** How far back a receptionist sees past bookings (the owner sees 60 days). */
+const STAFF_PAST_DAYS = 7;
+
+const mayUndo = (r: BookingRow, actor: Actor, now: Date) =>
+  r.status === "confirmed" &&
+  !!r.balanceCollectedAt &&
+  r.total > r.amount &&
+  (actor.kind === "owner" ||
+    (r.balanceCollectedBy === actor.id && now.getTime() - r.balanceCollectedAt.getTime() <= STAFF_UNDO_MS));
+
+function toOwner(r: BookingRow, actor: Actor, names: Map<string, string>, now: Date): OwnerBooking {
   const pkg = PACKAGES.find((p) => p.id === r.packageId);
   const duo = pkg?.format === "duo";
   return {
     id: r.id,
     code: r.code,
     status: r.status as OwnerBooking["status"],
-    packageName: pkg?.name ?? r.packageId,
+    packageName: r.packageName || pkg?.name || r.packageId,
     people: r.people,
     players: duo ? `${r.blueName || r.name.split(" ")[0]} vs ${r.redName || "Player Red"}` : r.name,
     date: r.date,
@@ -570,6 +595,12 @@ function toOwner(r: BookingRow): OwnerBooking {
     due: r.status === "confirmed" ? duePaise(r) / 100 : 0,
     balanceCollectedAt: r.balanceCollectedAt?.toISOString() ?? null,
     balanceMethod: r.balanceMethod ?? null,
+    balanceCollectedBy: r.balanceCollectedBy ? (names.get(r.balanceCollectedBy) ?? "Removed staff") : null,
+    createdBy: r.createdBy ? (names.get(r.createdBy) ?? "Removed staff") : null,
+    canUndo: mayUndo(r, actor, now),
+    canCancel: actor.kind === "owner" && r.status === "confirmed",
+    cancelledAt: r.cancelledAt?.toISOString() ?? null,
+    cancelledBy: r.cancelledBy ? (names.get(r.cancelledBy) ?? "Removed staff") : null,
     paymentId: r.paymentId,
     refundId: r.refundId,
     createdAt: r.createdAt.toISOString(),
@@ -577,46 +608,93 @@ function toOwner(r: BookingRow): OwnerBooking {
 }
 
 /**
- * The owner's list, straight from the database: every paid booking from the last 60 days
- * onwards (confirmed, cancelled from the calendar, or refunded as too late), by slot.
+ * The owner page's list, straight from the database: every paid booking (confirmed,
+ * cancelled from the calendar, or refunded as too late), by slot, from the last 60 days
+ * onwards for the owner, 7 days for a receptionist.
  */
 export async function ownerBookings(key: string, session: string, now = new Date()) {
-  await assertOwnerSession(key, session, now);
+  const { actor } = await requireActor(key, session, now);
   const d = await db();
-  const from = addDays(istNow(now).date, -60);
+  const from = addDays(istNow(now).date, actor.kind === "owner" ? -60 : -STAFF_PAST_DAYS);
   const rows = await d
     .select()
     .from(bookings)
     .where(and(inArray(bookings.status, ["confirmed", "cancelled", "conflict"]), gte(bookings.date, from)))
     .orderBy(bookings.date, bookings.start, bookings.createdAt)
     .limit(2000);
-  return rows.map(toOwner);
+  const names = await actorNames();
+  return rows.map((r) => toOwner(r, actor, names, now));
 }
 
 /**
- * The customer paid the balance at the counter (method), or the owner undoes that
- * (method null). Recorded on the booking; the calendar event's "DUE" tag follows.
+ * The customer paid the balance at the counter (method), or it's undone (method null):
+ * the owner any time, a receptionist only their own entry within 15 minutes. Recorded on
+ * the booking with who did it, logged on the Activity tab; the calendar's "DUE" tag follows.
+ * Two devices tapping at once record it once.
  */
 export async function collectBalance(input: unknown, session: string, now = new Date()): Promise<OwnerBooking> {
   const parsed = collectRequestSchema.safeParse(input);
   if (!parsed.success) throw invalid("Bad request.");
   const { key, bookingId, method } = parsed.data;
-  await assertOwnerSession(key, session, now);
+  const { actor } = await requireActor(key, session, now);
 
   const d = await db();
   const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
   if (!before) throw invalid("We couldn't find that booking.");
   if (before.status !== "confirmed") throw invalid("Only confirmed bookings have a balance to collect.");
-  if (before.total <= before.amount) throw invalid("This booking was paid in full online. Nothing is due.");
+  if (before.total <= before.amount) throw invalid("This booking was paid in full. Nothing is due.");
+  const names = await actorNames();
+  const balance = before.total - before.amount;
 
+  if (method) {
+    // only the first tap counts (another device may have recorded it a moment ago)
+    const [row] = await d
+      .update(bookings)
+      .set({ balanceCollectedAt: now, balanceMethod: method, balanceCollectedBy: actor.id })
+      .where(and(eq(bookings.id, bookingId), isNull(bookings.balanceCollectedAt)))
+      .returning();
+    if (!row) return toOwner(before, actor, names, now);
+    await logActivity(
+      { actor: actor.id, action: "collect", bookingId: row.id, bookingCode: row.code, amount: balance, method },
+      now,
+    );
+    await syncDueTag(row);
+    return toOwner(row, actor, names, now);
+  }
+
+  if (!before.balanceCollectedAt) return toOwner(before, actor, names, now);
+  if (!mayUndo(before, actor, now))
+    throw invalid(
+      before.balanceCollectedBy === actor.id
+        ? "It's been more than 15 minutes. Ask the owner to undo it."
+        : "Only the owner (or whoever recorded it, within 15 minutes) can undo this.",
+    );
   const [row] = await d
     .update(bookings)
-    .set(
-      method ? { balanceCollectedAt: now, balanceMethod: method } : { balanceCollectedAt: null, balanceMethod: null },
-    )
-    .where(eq(bookings.id, bookingId))
+    .set({ balanceCollectedAt: null, balanceMethod: null, balanceCollectedBy: null })
+    .where(and(eq(bookings.id, bookingId), eq(bookings.balanceCollectedAt, before.balanceCollectedAt)))
     .returning();
+  if (!row) {
+    const [cur] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
+    return toOwner(cur, actor, names, now);
+  }
+  await logActivity(
+    {
+      actor: actor.id,
+      action: "undo",
+      bookingId: row.id,
+      bookingCode: row.code,
+      amount: balance,
+      method: before.balanceMethod,
+    },
+    now,
+  );
+  await syncDueTag(row);
+  return toOwner(row, actor, names, now);
+}
 
+/** The calendar event's title shows "DUE ₹…" until the balance is in. */
+async function syncDueTag(row: BookingRow) {
   const g = env().google;
   if (g && row.calendarEventId) {
     const text = bookingEventText(row, env());
@@ -624,7 +702,24 @@ export async function collectBalance(input: unknown, session: string, now = new 
       (err) => console.error(`[calendar] couldn't update ${row.code}`, err),
     );
   }
-  return toOwner(row);
+}
+
+/**
+ * The Activity tab: the log and a per-person summary (money in by cash / online, desk
+ * bookings, undos) for today or the last 7 / 30 days. The owner sees everyone (or one
+ * person); a receptionist sees only their own.
+ */
+export async function ownerActivity(
+  key: string,
+  session: string,
+  input: { days?: unknown; actor?: unknown },
+  now = new Date(),
+) {
+  const { actor } = await requireActor(key, session, now);
+  const days = [1, 7, 30].includes(Number(input.days)) ? Number(input.days) : 1;
+  const who =
+    actor.kind === "owner" ? (typeof input.actor === "string" && input.actor ? input.actor : undefined) : actor.id;
+  return activityReport(await actorNames(), sinceDays(actor.kind === "owner" ? days : 1, now), who);
 }
 
 // ------------------------------------------------------------------ desk entries (owner adds by hand)
@@ -634,7 +729,7 @@ const DESK_DAYS_AHEAD = BOOKING.deskDaysAhead;
 
 function assertDeskDate(date: string, now: Date) {
   const today = istNow(now).date;
-  if (date < today || date > addDays(today, DESK_DAYS_AHEAD))
+  if (date < today || date > addDays(today, DESK_DAYS_AHEAD - 1))
     throw invalid(`Pick a date from today to ${DESK_DAYS_AHEAD} days ahead.`);
 }
 
@@ -643,7 +738,7 @@ function assertDeskDate(date: string, now: Date) {
  * website, today's earlier slots stay pickable (a walk-in written down after it started).
  */
 export async function ownerSlots(key: string, session: string, date: string, now = new Date()) {
-  await assertOwnerSession(key, session, now);
+  await requireActor(key, session, now);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw invalid("Bad date.");
   assertDeskDate(date, now);
   const calendar = await calendarFor(date, date, 0, now);
@@ -664,31 +759,46 @@ export async function ownerSlots(key: string, session: string, date: string, now
 }
 
 /**
- * The owner adds a booking by hand: it takes a lane like any booking (no overbooking),
- * goes into the calendar, and sends no emails. Price can differ from the package (a
- * franchise rate); whatever isn't paid now shows as due at the counter.
+ * A booking added by hand on the owner page (walk-in, phone, franchise, a group): it takes
+ * its lanes like any booking (no overbooking, checked hour by hour under the day lock),
+ * goes into the calendar, and emails the customer their confirmation and the owner an
+ * alert, like a website booking. The owner can set any price and name a custom package;
+ * a receptionist books a site package at its price. Whatever isn't paid now shows as due.
+ * A retry with the same `requestId` (the connection dropped) returns the same booking.
  */
 export async function createDeskBooking(input: unknown, session: string, now = new Date()): Promise<OwnerBooking> {
   const parsed = deskBookingSchema.safeParse(input);
   if (!parsed.success) throw invalid(parsed.error.issues[0]?.message ?? "Check the details and try again.");
   const req = parsed.data;
-  await assertOwnerSession(req.key, session, now);
+  const { actor } = await requireActor(req.key, session, now);
 
-  const pkg = PACKAGES.find((p) => p.id === req.packageId);
-  if (!pkg) throw invalid("Pick a package.");
+  const custom = req.packageId === CUSTOM_PACKAGE;
+  const pkg = custom ? undefined : PACKAGES.find((p) => p.id === req.packageId);
+  if (!custom && !pkg) throw invalid("Pick a package.");
+  // receptionists book a site package at its price; discounts, franchise rates and custom packages are the owner's call
+  if (actor.kind !== "owner") {
+    if (!pkg) throw invalid("Only the owner can add a custom package.");
+    if (req.price !== pkg.price * req.lanes * req.hours) throw invalid("Only the owner can change the price.");
+  }
   assertDeskDate(req.date, now);
   if (!slotStarts().includes(req.start)) throw invalid("Pick a time from the list.");
   const end = addHours(req.start, req.hours);
   if (end > closingTime())
     throw invalid(`That runs past closing. Pick fewer hours (the range closes at ${timeLabel(closingTime())}).`);
   const span = slotStarts().filter((s) => s >= req.start && s < end);
+  const requestKey = req.requestId ? `desk_${req.requestId}` : null;
 
   const calendar = await calendarFor(req.date, req.date, 0, now);
   if (isDayClosed(req.date, calendar)) throw new BookingError("slot_full", "The range is closed that day (calendar).");
 
   const d = await db();
-  const row = await d.transaction(async (tx) => {
+  const { row, fresh } = await d.transaction(async (tx) => {
     await lockDay(tx, req.date);
+    // the same form sent twice (a retry after the connection dropped): it's already booked
+    if (requestKey) {
+      const [already] = await tx.select().from(bookings).where(eq(bookings.orderId, requestKey));
+      if (already) return { row: already, fresh: false };
+    }
     const taken = await tx
       .select({ start: bookings.start, end: bookings.end, lanes: bookings.lanes })
       .from(bookings)
@@ -711,8 +821,9 @@ export async function createDeskBooking(input: unknown, session: string, now = n
           id: randomUUID(),
           code: newCode(),
           status: "confirmed",
-          packageId: pkg.id,
-          people: pkg.people,
+          packageId: pkg?.id ?? CUSTOM_PACKAGE,
+          packageName: custom ? req.packageName : null,
+          people: pkg?.people ?? 1,
           lanes: req.lanes,
           amount: req.paid * 100,
           total: req.price * 100,
@@ -724,27 +835,91 @@ export async function createDeskBooking(input: unknown, session: string, now = n
           name: req.name,
           phone: req.phone,
           email: req.email.toLowerCase(),
-          blueName: req.blueName || null,
-          redName: req.redName || null,
+          blueName: pkg?.format === "duo" ? req.blueName || null : null,
+          redName: pkg?.format === "duo" ? req.redName || null : null,
           holdExpiresAt: now,
           provider: "admin",
+          orderId: requestKey,
+          createdBy: actor.id,
           createdAt: now,
           confirmedAt: now,
-          // the owner made it: no "new booking" alert, no customer email
-          customerEmailedAt: now,
-          ownerEmailedAt: now,
         })
         .onConflictDoNothing({ target: bookings.code })
         .returning();
-      if (inserted) return inserted;
+      if (inserted) return { row: inserted, fresh: true };
     }
     throw new Error("Couldn't allocate a booking code");
   });
 
-  // the calendar event (retried by the sweep if Google is down)
+  if (fresh) {
+    // calendar event, customer confirmation, owner alert (the sweep retries any that fail)
+    await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
+    await logActivity(
+      {
+        actor: actor.id,
+        action: "desk_booking",
+        bookingId: row.id,
+        bookingCode: row.code,
+        amount: row.amount,
+        method: row.paidVia,
+        detail: `${row.name} · ${row.packageName || pkg?.name} · ${row.date} ${row.start}–${row.end}${row.lanes > 1 ? ` · ${row.lanes} lanes` : ""} · price ₹${row.total / 100}`,
+      },
+      now,
+    );
+  }
+  const [latest] = await d.select().from(bookings).where(eq(bookings.id, row.id));
+  return toOwner(latest ?? row, actor, await actorNames(), now);
+}
+
+// ------------------------------------------------------------------ cancel (owner only)
+
+/**
+ * The owner cancels a booking from the owner page, after a warning and their password.
+ * The lanes come free at once (a cancelled booking doesn't count), its calendar event is
+ * removed, and a customer with an upcoming slot gets a "cancelled" email. Money isn't
+ * refunded here: the owner refunds by hand (cash, or from Razorpay) if they want to.
+ * Two devices cancelling at once cancel it once.
+ */
+export async function cancelBooking(input: unknown, session: string, now = new Date()): Promise<OwnerBooking> {
+  const parsed = cancelRequestSchema.safeParse(input);
+  if (!parsed.success) throw invalid("Bad request.");
+  const { key, bookingId, password } = parsed.data;
+  const actor = await requireOwnerPassword(key, session, password, now);
+
+  const d = await db();
+  const [before] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
+  if (!before) throw invalid("We couldn't find that booking.");
+  const names = await actorNames();
+  if (before.status === "cancelled") return toOwner(before, actor, names, now); // already done
+  if (before.status !== "confirmed") throw invalid("Only confirmed bookings can be cancelled.");
+
+  const [row] = await d
+    .update(bookings)
+    .set({ status: "cancelled", cancelledAt: now, cancelledBy: actor.id })
+    .where(and(eq(bookings.id, bookingId), eq(bookings.status, "confirmed")))
+    .returning();
+  if (!row) {
+    const [cur] = await d.select().from(bookings).where(eq(bookings.id, bookingId));
+    return toOwner(cur, actor, names, now);
+  }
+
+  await logActivity(
+    {
+      actor: actor.id,
+      action: "cancel",
+      bookingId: row.id,
+      bookingCode: row.code,
+      amount: row.amount + (row.balanceCollectedAt ? row.total - row.amount : 0),
+      method: null,
+      detail: `${row.name} · ${row.date} ${row.start}–${row.end}${row.lanes > 1 ? ` · ${row.lanes} lanes` : ""}`,
+    },
+    now,
+  );
+  // calendar event out (retried by the sweep if Google is down), then tell the customer
   await runEffects(row.id).catch((err) => console.error("[effects]", row.code, err));
-  const [fresh] = await d.select().from(bookings).where(eq(bookings.id, row.id));
-  return toOwner(fresh ?? row);
+  if (isUpcoming(row.date, row.start, now)) await notifyCustomer(cancelledEmail, row);
+  const [latest] = await d.select().from(bookings).where(eq(bookings.id, row.id));
+  return toOwner(latest ?? row, actor, names, now);
 }
 
 // ------------------------------------------------------------------ release

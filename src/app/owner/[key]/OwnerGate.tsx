@@ -5,7 +5,16 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { OwnerDesk } from "./OwnerDesk";
 import { ownerPost } from "./ownerApi";
 
-type Status = { hasPassword: boolean; loggedIn: boolean; email: string | null };
+export type Me = { kind: "owner" | "staff"; name: string };
+type Status = {
+  hasPassword: boolean;
+  loggedIn: boolean;
+  me: Me | null;
+  staff: { id: string; name: string }[];
+  email: string | null;
+};
+/** This device remembers who usually logs in here (a per-device convenience). */
+const WHO_KEY = "trix-owner-who";
 
 const box = "mx-auto flex w-full max-w-md flex-col gap-5";
 const input =
@@ -71,14 +80,16 @@ function ShowToggle({ show, onChange }: { show: boolean; onChange: (v: boolean) 
 
 /**
  * The owner page's front door. Secret link first (wrong key → "isn't valid"), then:
- *   no password yet → email a setup link to the owner · reset link in the URL → choose a
- *   password · logged out → password (or "forgot") · logged in → the bookings desk.
+ *   invite link in the URL → a receptionist sets their password · no owner password yet →
+ *   email a setup link to the owner · reset link → the owner chooses a password · logged
+ *   out → who + password · logged in → the bookings desk.
  */
 export function OwnerGate() {
   const { key } = useParams<{ key: string }>();
   const search = useSearchParams();
   const router = useRouter();
   const resetToken = search.get("reset");
+  const inviteToken = search.get("invite");
   const [status, setStatus] = useState<Status | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [mode, setMode] = useState<"desk" | "change">("desk");
@@ -112,15 +123,18 @@ export function OwnerGate() {
     );
   if (!status) return <p className="text-mute">Loading…</p>;
 
+  if (inviteToken) return <AcceptInvite ownerKey={key} token={inviteToken} onDone={loggedIn} />;
   if (resetToken)
     return <SetPassword ownerKey={key} token={resetToken} first={!status.hasPassword} onDone={loggedIn} />;
   if (!status.hasPassword) return <FirstTime ownerKey={key} email={status.email} />;
-  if (!status.loggedIn) return <Login ownerKey={key} email={status.email} onDone={check} />;
+  if (!status.loggedIn || !status.me)
+    return <Login ownerKey={key} email={status.email} staff={status.staff} onDone={check} />;
   if (mode === "change")
     return <ChangePassword ownerKey={key} onDone={() => setMode("desk")} onCancel={() => setMode("desk")} />;
 
   return (
     <OwnerDesk
+      me={status.me}
       onLoggedOut={check}
       onChangePassword={() => setMode("change")}
       onLogout={async () => {
@@ -184,7 +198,25 @@ function FirstTime({ ownerKey, email }: { ownerKey: string; email: string | null
   );
 }
 
-function Login({ ownerKey, email, onDone }: { ownerKey: string; email: string | null; onDone: () => void }) {
+function Login({
+  ownerKey,
+  email,
+  staff,
+  onDone,
+}: {
+  ownerKey: string;
+  email: string | null;
+  staff: { id: string; name: string }[];
+  onDone: () => void;
+}) {
+  const [who, setWho] = useState(() => {
+    try {
+      const saved = localStorage.getItem(WHO_KEY);
+      return saved && (saved === "owner" || staff.some((s) => s.id === saved)) ? saved : "owner";
+    } catch {
+      return "owner";
+    }
+  });
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -194,7 +226,12 @@ function Login({ ownerKey, email, onDone }: { ownerKey: string; email: string | 
     setBusy(true);
     setError(null);
     try {
-      await ownerPost("/api/owner/auth", { key: ownerKey, action: "login", password });
+      await ownerPost("/api/owner/auth", { key: ownerKey, action: "login", who, password });
+      try {
+        localStorage.setItem(WHO_KEY, who);
+      } catch {
+        /* private mode: just don't remember */
+      }
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -202,8 +239,28 @@ function Login({ ownerKey, email, onDone }: { ownerKey: string; email: string | 
     }
   };
   return (
-    <form onSubmit={submit} className={box}>
-      <Title eyebrow="Trix Arena · owner">Log in</Title>
+    <form onSubmit={submit} noValidate className={box}>
+      <Title eyebrow="Trix Arena · desk">Log in</Title>
+      {staff.length > 0 && (
+        <label className="flex flex-col gap-2">
+          <span className="eyebrow text-mute">Who&apos;s logging in?</span>
+          <select
+            value={who}
+            onChange={(e) => {
+              setWho(e.target.value);
+              setError(null);
+            }}
+            className={input}
+          >
+            <option value="owner">Owner</option>
+            {staff.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} (reception)
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <PasswordInput
         label="Password"
         value={password}
@@ -216,7 +273,84 @@ function Login({ ownerKey, email, onDone }: { ownerKey: string; email: string | 
       <button type="submit" disabled={busy || !password} className={primary}>
         {busy ? "Checking…" : "Log in"}
       </button>
-      <SendLink ownerKey={ownerKey} email={email} label="forgot" />
+      {who === "owner" ? (
+        <SendLink ownerKey={ownerKey} email={email} label="forgot" />
+      ) : (
+        <p className="text-sm text-mute">Forgot your password? Ask the owner for a new invite link.</p>
+      )}
+    </form>
+  );
+}
+
+/** A receptionist's invite link: greet them by name, let them choose a password. */
+function AcceptInvite({ ownerKey, token, onDone }: { ownerKey: string; token: string; onDone: () => void }) {
+  const [name, setName] = useState<string | null>(null);
+  const [dead, setDead] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    ownerPost<{ name: string }>("/api/owner/auth", { key: ownerKey, action: "invite", token }).then(
+      (r) => live && setName(r.name),
+      (e: Error) => live && setDead(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ownerKey, token]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password !== again) return setError("The two passwords don't match.");
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await ownerPost<{ name: string }>("/api/owner/auth", {
+        key: ownerKey,
+        action: "accept",
+        token,
+        password,
+      });
+      try {
+        const list = await ownerPost<Status>("/api/owner/auth", { key: ownerKey, action: "status" });
+        const meId = list.staff.find((s) => s.name === r.name)?.id;
+        if (meId) localStorage.setItem(WHO_KEY, meId);
+      } catch {
+        /* not remembering is fine */
+      }
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  if (dead)
+    return (
+      <div className={box}>
+        <Title eyebrow="Trix Arena · desk">Invite link</Title>
+        <Message tone="error">{dead}</Message>
+      </div>
+    );
+  if (!name) return <p className="text-mute">Loading…</p>;
+  return (
+    <form onSubmit={submit} noValidate className={box}>
+      <Title eyebrow="Trix Arena · desk">Welcome, {name}</Title>
+      <p className="text-sm text-mute">
+        Choose your password for the bookings desk: at least 10 characters, with letters and numbers. You&apos;ll stay
+        logged in on this device.
+      </p>
+      <PasswordInput label="Password" value={password} onChange={setPassword} autoComplete="new-password" show={show} />
+      <PasswordInput label="Type it again" value={again} onChange={setAgain} autoComplete="new-password" show={show} />
+      <ShowToggle show={show} onChange={setShow} />
+      {error && <Message tone="error">{error}</Message>}
+      <button type="submit" disabled={busy || !password || !again} className={primary}>
+        {busy ? "Saving…" : "Save password and start"}
+      </button>
     </form>
   );
 }
@@ -251,7 +385,7 @@ function SetPassword({
     }
   };
   return (
-    <form onSubmit={submit} className={box}>
+    <form onSubmit={submit} noValidate className={box}>
       <Title eyebrow="Trix Arena · owner">{first ? "Set a password" : "New password"}</Title>
       <p className="text-sm text-mute">
         Make it strong: at least 10 characters, with letters and numbers. This device stays logged in; every other
@@ -315,7 +449,7 @@ function ChangePassword({
       </div>
     );
   return (
-    <form onSubmit={submit} className={box}>
+    <form onSubmit={submit} noValidate className={box}>
       <Title eyebrow="Trix Arena · owner">Change password</Title>
       <PasswordInput
         label="Current password"

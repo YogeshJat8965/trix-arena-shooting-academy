@@ -69,14 +69,22 @@ export const collectRequestSchema = z.object({
   method: z.enum(["cash", "online"]).nullable(),
 });
 
+/** packageId for a booking the owner names by hand ("Birthday party", "School group") instead of a package. */
+export const CUSTOM_PACKAGE = "custom";
+
 /**
- * POST /api/owner/create: a booking the owner adds by hand (walk-in, phone, franchise).
- * Money in rupees. Phone and email are optional (a franchise may have neither).
+ * POST /api/owner/create: a booking added by hand on the owner page (walk-in, phone,
+ * franchise, a group). Money in whole rupees. The email is required: the customer gets
+ * the same confirmation as a website booking. Phone is optional. `packageId` "custom"
+ * (owner only) takes the name typed in `packageName`. `requestId` makes a retry after a
+ * dropped connection return the booking already made instead of adding it twice.
  */
 export const deskBookingSchema = z
   .object({
     key: z.string().min(1).max(128),
+    requestId: z.string().min(8).max(64).optional(),
     packageId: z.string().min(1).max(40),
+    packageName: z.string().trim().max(40, "Keep the package name under 40 characters").optional().default(""),
     date: isoDate,
     start: slotTime,
     name: z.string().trim().min(2, "Enter a name").max(60, "That's a long name. Shorten it a little."),
@@ -87,18 +95,30 @@ export const deskBookingSchema = z
       .optional()
       .default(""),
     email: z
-      .union([z.email("Enter a valid email address, or leave it empty"), z.literal("")])
-      .optional()
-      .default(""),
+      .string({ error: "Enter the customer's email: their confirmation goes there" })
+      .trim()
+      .min(1, "Enter the customer's email: their confirmation goes there")
+      .pipe(z.email("Enter a valid email address")),
     blueName: z.string().trim().max(24).optional(),
     redName: z.string().trim().max(24).optional(),
     note: z.string().trim().max(120, "Keep the note under 120 characters").optional().default(""),
     /** Lanes taken, for `hours` one-hour slots from `start` (e.g. 3 lanes × 3 hours = 1–4 PM). */
     lanes: z.number().int().min(1).max(BOOKING.lanes, `At most ${BOOKING.lanes} lanes`).optional().default(1),
     hours: z.number().int().min(1, "At least 1 hour").max(12).optional().default(1),
-    price: z.number().int().min(0, "Price can't be negative").max(1_000_000),
-    paid: z.number().int().min(0, "Paid can't be negative"),
+    price: z
+      .number({ error: "Enter the price in rupees (numbers only)" })
+      .int("Enter the price in whole rupees")
+      .min(0, "Price can't be negative")
+      .max(1_000_000, "That price is too high. Check it."),
+    paid: z
+      .number({ error: "Enter the amount paid in rupees (numbers only)" })
+      .int("Enter the amount paid in whole rupees")
+      .min(0, "Paid can't be negative"),
     paidVia: z.enum(["cash", "online"]).nullable(),
+  })
+  .refine((v) => v.packageId !== CUSTOM_PACKAGE || v.packageName.length >= 2, {
+    message: "Type the package name (at least 2 letters)",
+    path: ["packageName"],
   })
   .refine((v) => v.paid <= v.price, { message: "Paid can't be more than the price", path: ["paid"] })
   .refine((v) => v.paid > 0 === (v.paidVia !== null), {
@@ -106,6 +126,13 @@ export const deskBookingSchema = z
     path: ["paidVia"],
   });
 export type DeskBookingInput = z.input<typeof deskBookingSchema>;
+
+/** POST /api/owner/cancel: the owner cancels a booking, confirming with their password. */
+export const cancelRequestSchema = z.object({
+  key: z.string().min(1).max(128),
+  bookingId: z.string().min(8).max(64),
+  password: z.string().max(256).optional().default(""),
+});
 
 /** POST /api/booking/release */
 export const releaseRequestSchema = z.object({ bookingId: z.string().min(8).max(64) });

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BOOKING_ID_KEY, parseCalendar, type CalendarEvent } from "@/lib/booking/calendar-rules";
+import { BOOKING } from "@/lib/booking/config";
+
+const L = BOOKING.lanes;
 
 const timed = (id: string, summary: string, from: string, to: string, extra: Partial<CalendarEvent> = {}) => ({
   id,
@@ -23,9 +26,9 @@ describe("owner's calendar rules", () => {
     ]);
     expect(state.blocks["2026-12-02"]).toEqual([
       { start: "15:00", end: "16:00", lanes: 1 },
-      { start: "17:00", end: "19:00", lanes: 4 },
+      { start: "17:00", end: "19:00", lanes: L },
     ]);
-    expect(state.blocks["2026-12-03"]).toEqual([{ start: "12:00", end: "13:00", lanes: 4 }]);
+    expect(state.blocks["2026-12-03"]).toEqual([{ start: "12:00", end: "13:00", lanes: L }]);
     expect(state.blocks["2026-12-04"]).toEqual([{ start: "14:00", end: "15:00", lanes: 1 }]);
     expect(state.closedDays).toEqual(["2026-12-05", "2026-12-06"]);
   });

@@ -1,18 +1,20 @@
 import "server-only";
-import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { formatPhone } from "@/lib/booking/schema";
-import { createBookingEvent } from "../calendar";
+import { createBookingEvent, deleteBookingEvent } from "../calendar";
 import { db } from "../db";
 import { bookings, type BookingRow, type NewBookingRow } from "../db/schema";
 import { sendEmail } from "../email/send";
 import { bookingView, confirmationEmail, ownerAlertEmail, ownerConflictEmail, refundEmail } from "../email/templates";
 import { env, type Env } from "../env";
+import { actorNames } from "../owner-auth";
 import { refundPayment } from "../razorpay";
 
 /**
  * What happens after a booking settles, each step at most once:
  *   confirmed → calendar event, customer email (+ .ics), owner alert
  *   conflict  → refund, customer "refunded" email, owner alert
+ *   cancelled on the owner page → its calendar event removed
  * A short lock on the row stops the browser callback and the webhook doing it twice.
  * Each step records its own success, so a failed step is retried by the sweep
  * (runPendingEffects) without repeating the ones that worked.
@@ -35,13 +37,13 @@ export function bookingEventText(row: BookingRow, cfg: Env) {
       ? `Advance ${v.amount} paid online · ${row.paymentId ?? ""}`
       : `Paid ${v.amount} online · ${row.paymentId ?? ""}`;
   return {
-    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${row.lanes > 1 ? `${row.lanes} lanes · ` : ""}${v.pkg.name} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
+    title: `${v.test ? "[TEST] " : ""}${desk ? "DESK · " : ""}${row.lanes > 1 ? `${row.lanes} lanes · ` : ""}${v.pkgName} · ${v.players} · ${row.code}${v.due ? ` · DUE ${v.dueText}` : ""}`,
     description: [
       ...[
         [row.name, row.phone ? formatPhone(row.phone) : "", row.email].filter(Boolean).join(" · "),
-        `${v.pkg.name} (${v.pkg.people} ${v.pkg.people > 1 ? "people" : "person"}) · ${v.loadout}`,
+        v.loadout ? `${v.pkgLine} · ${v.loadout}` : v.pkgLine,
         row.lanes > 1 ? `${row.lanes} lanes · ${v.time}` : "",
-        desk ? `Price ${v.total}` : "",
+        desk ? `Price ${row.total === 0 ? "no charge" : v.total}` : "",
         paidLine,
         v.advance
           ? row.balanceCollectedAt
@@ -52,8 +54,8 @@ export function bookingEventText(row: BookingRow, cfg: Env) {
       ].filter(Boolean),
       "",
       desk
-        ? "Added on the owner page. Drag this event to reschedule; delete it to cancel."
-        : "Booked on the website. Drag this event to reschedule; delete it to cancel.",
+        ? "Added on the owner page. Drag this event to reschedule. Cancel on the owner page (or delete this event)."
+        : "Booked on the website. Drag this event to reschedule. Cancel on the owner page (or delete this event).",
     ].join("\n"),
   };
 }
@@ -93,13 +95,20 @@ export async function runEffects(id: string) {
       }
       if (!row.customerEmailedAt)
         steps.push(sendEmail(confirmationEmail(v)).then(() => (patch.customerEmailedAt = new Date())));
-      if (!row.ownerEmailedAt)
+      if (!row.ownerEmailedAt) {
+        // a desk booking says who added it (the owner, or which receptionist)
+        const addedBy = row.createdBy ? ((await actorNames()).get(row.createdBy) ?? "Removed staff") : undefined;
         steps.push(
-          (owners.length ? sendEmail(ownerAlertEmail(v, owners, !!cfg.google)) : Promise.resolve()).then(
+          (owners.length ? sendEmail(ownerAlertEmail(v, owners, !!cfg.google, addedBy)) : Promise.resolve()).then(
             () => (patch.ownerEmailedAt = new Date()),
           ),
         );
+      }
     }
+
+    // cancelled on the owner page: take its event out of the calendar
+    if (row.status === "cancelled" && row.cancelledBy && row.calendarEventId && cfg.google)
+      steps.push(deleteBookingEvent(cfg.google, row.calendarEventId).then(() => (patch.calendarEventId = null)));
 
     if (row.status === "conflict") {
       let refundId = row.refundId;
@@ -147,15 +156,26 @@ export async function runPendingEffects(now = new Date()) {
     .select({ id: bookings.id })
     .from(bookings)
     .where(
-      and(
-        inArray(bookings.status, ["confirmed", "conflict"]),
-        gt(bookings.createdAt, new Date(now.getTime() - 2 * 86_400_000)),
-        or(
-          isNull(bookings.customerEmailedAt),
-          isNull(bookings.ownerEmailedAt),
-          cfg.google ? and(eq(bookings.status, "confirmed"), isNull(bookings.calendarEventId)) : sql`false`,
-          and(eq(bookings.status, "conflict"), eq(bookings.provider, "razorpay"), isNull(bookings.refundId)),
+      or(
+        and(
+          inArray(bookings.status, ["confirmed", "conflict"]),
+          gt(bookings.createdAt, new Date(now.getTime() - 2 * 86_400_000)),
+          or(
+            isNull(bookings.customerEmailedAt),
+            isNull(bookings.ownerEmailedAt),
+            cfg.google ? and(eq(bookings.status, "confirmed"), isNull(bookings.calendarEventId)) : sql`false`,
+            and(eq(bookings.status, "conflict"), eq(bookings.provider, "razorpay"), isNull(bookings.refundId)),
+          ),
         ),
+        // cancelled on the owner page while Google was unreachable: its event is still there
+        cfg.google
+          ? and(
+              eq(bookings.status, "cancelled"),
+              isNotNull(bookings.cancelledBy),
+              isNotNull(bookings.calendarEventId),
+              gt(bookings.cancelledAt, new Date(now.getTime() - 2 * 86_400_000)),
+            )
+          : sql`false`,
       ),
     )
     .limit(10);

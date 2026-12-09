@@ -29,14 +29,19 @@
 | 3.5 | Calendar mein ek **manual event** (walk-in) | Website pe us slot mein 1 lane kam. Phir event delete |
 | 3.6 | 15 min baad | Netlify → Logs → Functions → `calendar-sync` chala hua |
 | 3.7 | `hello@trixarena.in` pe kisi bhi email se mail | Bhaiya ki Outlook mein aaya |
-| 3.8 | Admin pe **"+ New booking"**: (a) franchise, price badal ke, kuch cash diya; (b) walk-in, Not paid; (c) group: **3 lanes × 3 ghante** | Table mein "Desk" + note + due + "3 lanes", "1 PM–4 PM". Calendar mein **"DESK · 3 lanes · …"** event poore 3 ghante ka. Website pe un ghanton mein lanes kam. Zyada lanes maangne pe form mana kare |
+| 3.8 | Admin pe **"+ New booking"** (customer ki email mein **apni email** daalo): (a) franchise, price badal ke, kuch cash diya; (b) walk-in, Not paid; (c) group: **1 PM, 2 PM, 3 PM click karo**, Lanes **3**; (d) Package → **"Other: type a name…"** → "Birthday party", apna price | Table mein "Desk" + note + due + "3 lanes", "1 PM–4 PM", custom naam. Calendar mein **"DESK · 3 lanes · …"** event poore 3 ghante ka. Website pe un ghanton mein **7 mein se** lanes kam. Har booking pe **customer ko "Lane booked" mail** + **bhaiya ko "New desk booking" mail**. Price mein letters type hi nahi hote. Email khaali ho to button band |
 | 3.9 | Admin table: Today / Upcoming / Past, search, total ki line, phone pe side-scroll | Sab sahi |
 | 3.10 | Website pe address / "Directions" / Range Pass "Where" | Naya Maps pin khule |
+| 3.11 | Owner → **Staff** → receptionist jodo → invite link WhatsApp karo → receptionist apne phone pe link kholke password set kare | Receptionist login. Owner tabs nahi dikhte, price lock, Past 7 din |
+| 3.12 | Receptionist ek due **Cash** se le, phir **Undo** (15 min ke andar), phir **Online** | Table mein "· <naam>". Owner → **Activity** mein uska cash/online/undo sahi |
+| 3.13 | Owner → Staff → receptionist **Remove** | Receptionist ka phone refresh pe login screen pe |
+| 3.14 | Receptionist ke phone pe: Package mein "Other" nahi, price lock, koi **"Cancel booking"** link nahi | Sahi |
+| 3.15 | Owner: 3.8 (b) wali booking → **Cancel booking** → warning padho → **Keep booking** (kuch na ho) → phir se → **Yes, cancel it** → pehle **galat password**, phir sahi | Galat pe "Wrong password. Nothing was cancelled." Sahi pe: row "Cancelled · by Owner", website pe lane turant free, calendar se event gayab, apni email pe "Booking cancelled" mail. Activity mein "Cancelled a booking" |
 
 ## 4. Safai (10 min)
 1. Razorpay → Transactions → har test payment → **Refund** (full)
-2. Admin mein bacha kuch nahi dikhna chahiye. Test bookings DB se hatane ka exact SQL main dunga (Netlify → Database → SQL console)
-3. Calendar mein bache test events delete. Delete se pehle **DB se booking hata dena**, warna "cancelled" mail jayegi
+2. Admin mein bacha kuch nahi dikhna chahiye. Test bookings DB se hatane ka exact SQL main dunga (Neon → SQL Editor)
+3. Calendar mein bache test events delete. Delete se pehle **DB se booking hata dena**, warna "cancelled" mail jayegi (admin pe "Cancel booking" se bhi aage ki booking pe mail jaati hai)
 4. Bhaiya admin page pe **Change password** (naya password) → testing ke saare logins band. Reception pe dobara login
 
 ## 5. Launch ✅

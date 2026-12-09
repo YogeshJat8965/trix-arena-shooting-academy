@@ -15,8 +15,8 @@ export const BOOKING = {
   stripDays: 14,
   /** Same-day bookings close this many minutes before the slot starts. */
   cutoffMinutes: 30,
-  /** Lanes per slot = bookings per slot. Confirmed by the client: 4. */
-  lanes: 4,
+  /** Lanes per slot = bookings per slot. Confirmed by the client: 7. */
+  lanes: 7,
   /** How long a lane is held while the visitor pays. */
   holdMinutes: 10,
   /**

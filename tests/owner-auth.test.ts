@@ -1,3 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { scryptSync, timingSafeEqual } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingError } from "@/lib/booking/types";
 import type { Email } from "@/server/email/send";
@@ -51,6 +58,8 @@ describe("owner page login", () => {
     expect(await ownerStatus(KEY, "", T0)).toEqual({
       hasPassword: false,
       loggedIn: false,
+      me: null,
+      staff: [],
       email: "tr***@outlook.com",
       renew: null,
     });
@@ -136,5 +145,74 @@ describe("owner page login", () => {
     const [row] = await (await db()).select().from(ownerAuth);
     expect(row.passwordHash).toMatch(/^scrypt\$/);
     expect(row.passwordHash).not.toContain("RangeOwner2026");
+  });
+
+  it("scripts/owner-password.mjs: a password set straight in the database logs in", async () => {
+    const run = (password: string) =>
+      execFileSync("node", ["scripts/owner-password.mjs"], { input: password, encoding: "utf8" });
+    expect(() => run("weakpass")).toThrow(); // too short, no digits: refused, nothing printed to run
+    const statement = run("CounterDesk2026").match(/INSERT INTO owner_auth[\s\S]+?;/)![0];
+    expect(statement).not.toContain("CounterDesk2026"); // only the hash
+    await (await db()).execute(sql.raw(statement));
+    expect(await ownerStatus(KEY, "", T0)).toMatchObject({ hasPassword: true });
+    const { session } = await ownerLogin(KEY, "CounterDesk2026", T0);
+    await assertOwnerSession(KEY, session, T0);
+    expect(await code(ownerLogin(KEY, "wrong-password-1", T0))).toBe("invalid");
+
+    // running it again (a new password) logs every device out
+    await (await db()).execute(sql.raw(run("NewDesk2027pass").match(/INSERT INTO owner_auth[\s\S]+?;/)![0]));
+    expect(await code(assertOwnerSession(KEY, session, T0))).toBe("unauthorized");
+    expect(await code(ownerLogin(KEY, "NewDesk2027pass", T0))).toBe("ok");
+  });
+
+  it("npm run owner:local: the same password on the laptop's own database (migrated first)", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "trix-owner-local-"));
+    // the laptop's database: never a DATABASE_URL (the Postgres test run sets one in this process)
+    const { DATABASE_URL: _url, ...envNoDb } = process.env;
+    void _url;
+    const run = (password: string, extra: Record<string, string> = {}) =>
+      execFileSync("node", ["scripts/owner-password.mjs", "--local"], {
+        input: password,
+        encoding: "utf8",
+        env: { ...envNoDb, BOOKING_PGLITE_DIR: dir, ...extra },
+      });
+    try {
+      expect(() => run("weakpass")).toThrow(); // still refuses a weak one
+      expect(run("CounterDesk2026")).toContain("http://localhost:3000/owner/");
+      expect(() => run("CounterDesk2026", { DATABASE_URL: "postgres://x@y/z" })).toThrow(); // that's not the laptop's
+      const check = async (password: string) => {
+        const c = new PGlite(dir);
+        try {
+          const [row] = (await c.query<{ password_hash: string; version: number }>("select * from owner_auth")).rows;
+          const tables = (
+            await c.query<{ t: string }>(
+              "select table_name t from information_schema.tables where table_schema = 'public'",
+            )
+          ).rows;
+          const [, salt, hash] = row.password_hash.split("$");
+          const got = scryptSync(password.normalize("NFKC"), Buffer.from(salt, "base64url"), 32, {
+            N: 16384,
+            r: 8,
+            p: 1,
+          });
+          return {
+            ok: timingSafeEqual(got, Buffer.from(hash, "base64url")),
+            version: row.version,
+            tables: tables.map((x) => x.t).sort(),
+          };
+        } finally {
+          await c.close();
+        }
+      };
+      expect(await check("CounterDesk2026")).toEqual({
+        ok: true,
+        version: 1,
+        tables: ["activity", "bookings", "owner_auth", "staff"],
+      });
+      run("NewDesk2027pass"); // again: new password, version up (logs devices out)
+      expect(await check("NewDesk2027pass")).toMatchObject({ ok: true, version: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
